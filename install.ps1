@@ -28,7 +28,35 @@ $venvPython = ".venv\Scripts\python.exe"
 Write-Host "Installing VEAS in editable mode..." -ForegroundColor Yellow
 uv pip install -e ".[dev]"
 
-# 5. Verify installation
+# 5. Link Plugin into Antigravity
+$currentDir = (Get-Item .).FullName
+$antigravityPluginDir = Join-Path $env:USERPROFILE ".gemini\config\plugins\video-editor-agent-system"
+Write-Host "Linking VEAS into Antigravity plugins ($antigravityPluginDir)..." -ForegroundColor Yellow
+if (-not (Test-Path (Split-Path $antigravityPluginDir))) {
+    New-Item -ItemType Directory -Path (Split-Path $antigravityPluginDir) -Force | Out-Null
+}
+if (-not (Test-Path $antigravityPluginDir)) {
+    cmd /c mklink /J "$antigravityPluginDir" "$currentDir"
+    Write-Host "Linked into Antigravity successfully!" -ForegroundColor Green
+} else {
+    Write-Host "Antigravity plugin already linked." -ForegroundColor Green
+}
+
+# 6. Link into Cursor Skills
+$cursorSkillsDir = Join-Path $env:USERPROFILE ".cursor\skills"
+if (Test-Path $cursorSkillsDir) {
+    Write-Host "Linking VEAS into Cursor skills ($cursorSkillsDir)..." -ForegroundColor Yellow
+    foreach ($skillDir in (Get-ChildItem -Path "skills" -Directory)) {
+        $targetLink = Join-Path $cursorSkillsDir $skillDir.Name
+        if (-not (Test-Path $targetLink)) {
+            $targetPath = $skillDir.FullName
+            cmd /c mklink /J "$targetLink" "$targetPath" | Out-Null
+        }
+    }
+    Write-Host "Linked into Cursor skills successfully!" -ForegroundColor Green
+}
+
+# 7. Verify installation
 Write-Host "Verifying VEAS CLI..." -ForegroundColor Yellow
 & $venvPython -m veas.cli.main --help
-Write-Host "=== VEAS successfully installed! ===" -ForegroundColor Green
+Write-Host "=== VEAS successfully installed! Slash commands /veas and /veas-lite are active in Antigravity ===" -ForegroundColor Green

@@ -1,93 +1,14 @@
 {
   "name": "video-editor-agent-system",
   "version": "1.0.0",
-  "author": "h4xi0n",
-  "description": "Video Editor Agent System (VEAS) - Autonomous, Open-Source Prompt-Driven Multi-Agent Post-Production Framework",
-  "skills": [
-    {
-      "name": "veas-coordinator",
-      "path": "skills/veas-coordinator/SKILL.md",
-      "description": "Tier 0: Central Router, zero-token routing, and handoff state machine"
-    },
-    {
-      "name": "veas-director",
-      "path": "skills/veas-director/SKILL.md",
-      "description": "Tier 1: Creative Treatment, narrative arc, and pacing directives"
-    },
-    {
-      "name": "veas-script",
-      "path": "skills/veas-script/SKILL.md",
-      "description": "Tier 1: Script matching, take selection, and dialogue alignment"
-    },
-    {
-      "name": "veas-ingest",
-      "path": "skills/veas-ingest/SKILL.md",
-      "description": "Tier 2: ffprobe cataloging, stream discovery, and MediaProbeManifest extraction"
-    },
-    {
-      "name": "veas-transcriber",
-      "path": "skills/veas-transcriber/SKILL.md",
-      "description": "Tier 2: faster-whisper local speech-to-text, timestamping, and dead-air detection"
-    },
-    {
-      "name": "veas-scenedetect",
-      "path": "skills/veas-scenedetect/SKILL.md",
-      "description": "Tier 2: PySceneDetect visual shot boundary detection and keyframe extraction"
-    },
-    {
-      "name": "veas-editor",
-      "path": "skills/veas-editor/SKILL.md",
-      "description": "Tier 3: Timeline EDL assembly, dead-air trimming, and cut synthesis"
-    },
-    {
-      "name": "veas-audiosync",
-      "path": "skills/veas-audiosync/SKILL.md",
-      "description": "Tier 3: FFT cross-correlation acoustic alignment and sample clock drift compensation"
-    },
-    {
-      "name": "veas-colorist",
-      "path": "skills/veas-colorist/SKILL.md",
-      "description": "Tier 4: 3D LUT grading, parametric curves, and Rec.709 broadcast legal mastering"
-    },
-    {
-      "name": "veas-soundengineer",
-      "path": "skills/veas-soundengineer/SKILL.md",
-      "description": "Tier 4: EBU R128 loudness normalization and sidechain dialogue ducking"
-    },
-    {
-      "name": "veas-motion",
-      "path": "skills/veas-motion/SKILL.md",
-      "description": "Tier 4: Kinetic styled subtitle burns and graphic overlays"
-    },
-    {
-      "name": "veas-qc-auditor",
-      "path": "skills/veas-qc-auditor/SKILL.md",
-      "description": "Tier 5: Quality Control Quartet orchestration and compliance verification"
-    },
-    {
-      "name": "veas-render-executor",
-      "path": "skills/veas-render-executor/SKILL.md",
-      "description": "Tier 5: Hardware-accelerated FFmpeg streaming render execution"
-    },
-    {
-      "name": "veas-master-reviewer",
-      "path": "skills/veas-master-reviewer/SKILL.md",
-      "description": "Tier 6: Step 0–0o QC Reviewer approval gate and broadcast readiness signoff"
-    },
-    {
-      "name": "veas-documenter",
-      "path": "skills/veas-documenter/SKILL.md",
-      "description": "Tier 6: RenderManifest generation, SHA-256 asset checksums, and changelog sync"
-    },
-    {
-      "name": "veas-publisher",
-      "path": "skills/veas-publisher/SKILL.md",
-      "description": "Tier 6: Multi-platform packaging, aspect ratio reframe (16:9 and 9:16 vertical)"
-    },
-    {
-      "name": "veas-lite",
-      "path": "skills/veas-lite/SKILL.md",
-      "description": "Fast Mode: Single-turn instant cuts, audio sync, captioning, and ducking"
-    }
+  "author": {
+    "name": "h4xi0n"
+  },
+  "description": "Video Editor Agent System (VEAS) - Autonomous 6-Tier Prompt-Driven Multi-Agent Post-Production Framework",
+  "license": "MIT",
+  "suggestedPrompts": [
+    "/veas assemble raw footage into a polished tutorial with audio sync and color grade",
+    "/veas-lite cut the first 5 seconds and last 10 seconds of input.mp4",
+    "/veas-lite sync camera_video.mp4 with mic_audio.wav"
   ]
 }

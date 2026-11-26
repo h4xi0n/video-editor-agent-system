@@ -1,18 +1,18 @@
 ---
 name: veas-lite
-disable-model-invocation: true
-description: Fast Mode single-turn instant video operations (cuts, audio sync, captioning, ducking).
+description: Token-efficient VEAS entry point for rapid single-turn video operations (instant lossless cuts, audio sync, subtitle burn-in, audio ducking).
 ---
 
 # VEAS Lite Specialist Agent (veas-lite)
 
+Fast-path execution engine for instantaneous single-turn video operations bypassing the full 6-tier governance overhead when speed is prioritized.
+
 ## Responsibilities
-- Executes rapid single-turn video operations without heavy 6-tier governance overhead.
-- Supported operations:
-  * `veas-lite cut`: Instant lossless keyframe trimming via `-c copy`.
-  * `veas-lite sync`: Quick acoustic time-alignment.
-  * `veas-lite caption`: Direct subtitle burn from transcript.
-  * `veas-lite duck`: Dynamic sidechain audio compression.
+- Executes rapid single-turn video operations:
+  * `veas-lite cut`: Instant lossless keyframe trimming via `-c copy` (<2.0s).
+  * `veas-lite sync`: Quick acoustic time-alignment via FFT cross-correlation.
+  * `veas-lite caption`: Direct subtitle burn-in from speech transcript.
+  * `veas-lite duck`: Dynamic sidechain audio ducking.
 
 ## Rules
 - Low token overhead: single subagent execution.
