@@ -1,0 +1,175 @@
+"""Unit tests for coordinator zero-token routing, state machine transitions, remediation, and crash recovery."""
+
+from veas.core.coordinator import (
+    CoordinatorStateMachine,
+    evaluate_routing_predicates,
+)
+from veas.core.handoff_io import read_handoff, write_handoff
+from veas.core.remediation import resolve_remediation
+from veas.models.handoff import (
+    ExecutionModeFlag,
+    HandoffBrief,
+    ModelClass,
+    SpawnStatus,
+)
+from veas.models.qc import AuditStatus, AuditType, QCAuditReport
+
+
+def test_handoff_io_roundtrip(tmp_path):
+    """Scenario 42: Read and write .veas/handoffs/{TASK_ID}.md; verify YAML roundtrip."""
+    brief = HandoffBrief(
+        task_id="IO-TEST",
+        mode=ExecutionModeFlag.FULL,
+        tier="tier3",
+        target_agent="veas-editor",
+        spawn_status=SpawnStatus.SPAWNED,
+        model_class=ModelClass.NORMAL,
+        goal="Assemble cuts",
+        docs=["doc1.md", "doc2.md"],
+        context=["context1", "context2"],
+        deliverable="TimelineEDL",
+        next_agent="veas-colorist",
+        audio_sync=True,
+        color_grade=True,
+    )
+    file_path = tmp_path / "IO-TEST.md"
+    write_handoff(brief, file_path)
+    assert file_path.exists()
+
+    loaded = read_handoff(file_path)
+    assert loaded.task_id == "IO-TEST"
+    assert loaded.mode == ExecutionModeFlag.FULL
+    assert loaded.tier == "tier3"
+    assert loaded.target_agent == "veas-editor"
+    assert loaded.audio_sync is True
+    assert loaded.color_grade is True
+    assert loaded.sidechain_ducking is False
+    assert len(loaded.docs) == 2
+    assert len(loaded.context) == 2
+
+
+def test_route_audio_sync():
+    """Scenario 43: Zero-token predicate routing: AUDIO_SYNC: yes routes to veas-audiosync."""
+    brief = HandoffBrief(
+        task_id="SYNC-TEST",
+        target_agent="veas-coordinator",
+        goal="Sync test",
+        deliverable="Done",
+        audio_sync=True,
+    )
+    target = evaluate_routing_predicates(brief)
+    assert target == "veas-audiosync"
+
+
+def test_route_color_grade():
+    """Scenario 44: Zero-token predicate routing: COLOR_GRADE: yes routes to veas-colorist."""
+    brief = HandoffBrief(
+        task_id="COLOR-TEST",
+        target_agent="veas-coordinator",
+        goal="Color test",
+        deliverable="Done",
+        color_grade=True,
+    )
+    target = evaluate_routing_predicates(brief)
+    assert target == "veas-colorist"
+
+
+def test_route_sidechain_duck():
+    """Scenario 45: Zero-token predicate routing: SIDECHAIN_DUCK: yes routes to veas-soundengineer."""
+    brief = HandoffBrief(
+        task_id="DUCK-TEST",
+        target_agent="veas-coordinator",
+        goal="Duck test",
+        deliverable="Done",
+        sidechain_ducking=True,
+    )
+    target = evaluate_routing_predicates(brief)
+    assert target == "veas-soundengineer"
+
+
+def test_lifecycle_state_transitions(tmp_path):
+    """Scenario 46: State machine lifecycle transitions: Tier 0 -> Tier 1 -> Tier 2 -> Tier 3 -> Tier 4 -> Tier 5 -> Tier 6."""
+    machine = CoordinatorStateMachine(task_id="LIFE-01", workspace_root=tmp_path)
+    assert machine.handoff.tier == "tier0"
+
+    t1 = machine.transition_next_tier("veas-director")
+    assert t1 == "tier1"
+
+    t2 = machine.transition_next_tier("veas-ingest")
+    assert t2 == "tier2"
+
+    t3 = machine.transition_next_tier("veas-editor")
+    assert t3 == "tier3"
+
+    t4 = machine.transition_next_tier("veas-colorist")
+    assert t4 == "tier4"
+
+    t5 = machine.transition_next_tier("veas-render-executor")
+    assert t5 == "tier5"
+
+    t6 = machine.transition_next_tier("veas-master-reviewer")
+    assert t6 == "tier6"
+
+    t_done = machine.transition_next_tier("veas-publisher")
+    assert t_done == "completed"
+
+
+def test_remediation_avsync():
+    """Scenario 47: Remediation loop: AV sync failure routes back to veas-audiosync with directive."""
+    rep = QCAuditReport(
+        task_id="REM-AV",
+        audit_type=AuditType.AV_SYNC,
+        status=AuditStatus.FAIL,
+        measured_metrics={"max_pts_skew_ms": 45.0},
+        threshold_metrics={"skew_tolerance_ms": 20.0},
+        remediation_guidance="Re-run dual-window FFT cross-correlation with aresample=async=1.",
+    )
+    target_agent, directive = resolve_remediation({AuditType.AV_SYNC: rep})
+    assert target_agent == "veas-audiosync"
+    assert "aresample" in directive
+
+
+def test_remediation_loudness():
+    """Scenario 48: Remediation loop: Loudness True Peak failure routes back to veas-soundengineer with -1.5 dB trim."""
+    rep = QCAuditReport(
+        task_id="REM-LOUD",
+        audit_type=AuditType.LOUDNESS,
+        status=AuditStatus.FAIL,
+        measured_metrics={"true_peak_dbtp": 0.5},
+        threshold_metrics={"true_peak_max_dbtp": -1.0},
+        remediation_guidance="Adjust loudnorm target to -14.0 LUFS and apply -1.5 dB pre-gain trim.",
+    )
+    target_agent, directive = resolve_remediation({AuditType.LOUDNESS: rep})
+    assert target_agent == "veas-soundengineer"
+    assert "-1.5 dB" in directive
+
+
+def test_remediation_color():
+    """Scenario 49: Remediation loop: Color clipping failure routes back to veas-colorist with curve compression."""
+    rep = QCAuditReport(
+        task_id="REM-COLOR",
+        audit_type=AuditType.COLOR,
+        status=AuditStatus.FAIL,
+        measured_metrics={"highlight_clipping_ratio": 0.03},
+        threshold_metrics={"clipping_tolerance_ratio": 0.005},
+        remediation_guidance="Apply contrast compression curve and limit levels to 16-235.",
+    )
+    target_agent, directive = resolve_remediation({AuditType.COLOR: rep})
+    assert target_agent == "veas-colorist"
+    assert "contrast compression" in directive
+
+
+def test_coordinator_crash_recovery(tmp_path):
+    """Scenario 50: Re-instantiate coordinator from disk handoff state and resume at pending tier."""
+    machine1 = CoordinatorStateMachine(task_id="CRASH-01", workspace_root=tmp_path)
+    machine1.transition_next_tier("veas-director")
+    machine1.transition_next_tier("veas-ingest")
+    machine1.save()
+
+    # Simulate crash and recovery
+    recovered_machine = CoordinatorStateMachine.load_from_disk(
+        workspace_root=tmp_path, task_id="CRASH-01"
+    )
+    assert recovered_machine.handoff.task_id == "CRASH-01"
+    assert recovered_machine.handoff.tier == "tier2"
+    assert recovered_machine.handoff.target_agent == "veas-ingest"

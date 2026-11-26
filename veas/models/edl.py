@@ -1,0 +1,122 @@
+"""Edit Decision List (EDL) models and timeline validation invariants."""
+
+from enum import Enum
+from pathlib import Path
+from typing import List, Optional
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+
+class ExecutionMode(str, Enum):
+    """Rendering execution mode for video segments."""
+
+    STREAM_COPY = "STREAM_COPY"
+    FRAME_ACCURATE = "FRAME_ACCURATE"
+
+
+class VideoSegment(BaseModel):
+    """A bounded segment cut from a source video file."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    segment_id: str
+    source_path: Path
+    in_point_sec: float
+    out_point_sec: float
+    speed_factor: float = Field(default=1.0, ge=0.25, le=4.0)
+    execution_mode: ExecutionMode = ExecutionMode.FRAME_ACCURATE
+
+    @model_validator(mode="after")
+    def validate_segment_boundaries(self) -> "VideoSegment":
+        if self.out_point_sec <= self.in_point_sec:
+            raise ValueError(
+                f"Segment out_point ({self.out_point_sec}s) must be strictly greater than "
+                f"in_point ({self.in_point_sec}s)"
+            )
+        return self
+
+
+class AudioBed(BaseModel):
+    """Background audio track with dynamic sidechain ducking settings."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    source_path: Path
+    base_volume_db: float = Field(default=-18.0)
+    ducking_enabled: bool = Field(default=True)
+    ducking_attenuation_db: float = Field(default=-14.0)
+    ducking_attack_ms: int = Field(default=50)
+    ducking_release_ms: int = Field(default=350)
+
+
+class ColorGradeSpec(BaseModel):
+    """Color grading specifications including 3D LUTs and parametric adjustments."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    lut_path: Optional[Path] = None
+    contrast: float = Field(default=1.0, ge=0.5, le=2.0)
+    brightness: float = Field(default=0.0, ge=-1.0, le=1.0)
+    saturation: float = Field(default=1.0, ge=0.0, le=3.0)
+    target_color_space: str = "bt709"
+
+
+class SubtitleSpec(BaseModel):
+    """Subtitle burn-in styling and transcript specifications."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    transcript_path: Path
+    burn_in: bool = Field(default=True)
+    font_name: str = "Arial Black"
+    font_size: int = Field(default=24)
+    primary_color_hex: str = Field(default="&H0000FFFF")
+    outline_color_hex: str = Field(default="&H00000000")
+    outline_width: int = Field(default=2)
+    alignment: int = Field(default=2)
+
+
+class TimelineEDL(BaseModel):
+    """Complete Edit Decision List representing the full post-production assembly.
+
+    Invariants:
+        1. Must contain at least one VideoSegment.
+        2. Stream Copy vs Filtering Mutual Exclusion:
+           If any aesthetic filter is configured (color grading, sidechain audio ducking,
+           or burned-in subtitles), no segment may use ExecutionMode.STREAM_COPY.
+           Stream copy passes raw compressed bitstream packets directly to the muxer,
+           preventing any pixel or sample transformations. Such timelines require
+           FRAME_ACCURATE re-encoding.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    task_id: str
+    target_width: int = 1920
+    target_height: int = 1080
+    target_fps: float = 60.0
+    audio_sample_rate: int = 48000
+    segments: List[VideoSegment] = Field(default_factory=list)
+    audio_bed: Optional[AudioBed] = None
+    color_grade: Optional[ColorGradeSpec] = None
+    subtitles: Optional[SubtitleSpec] = None
+
+    @model_validator(mode="after")
+    def validate_timeline_invariants(self) -> "TimelineEDL":
+        if not self.segments:
+            raise ValueError("TimelineEDL must contain at least one VideoSegment")
+
+        has_effects = bool(
+            self.color_grade
+            or (self.audio_bed and self.audio_bed.ducking_enabled)
+            or (self.subtitles and self.subtitles.burn_in)
+        )
+        if has_effects:
+            for seg in self.segments:
+                if seg.execution_mode == ExecutionMode.STREAM_COPY:
+                    raise ValueError(
+                        f"Segment {seg.segment_id} specifies STREAM_COPY, but active "
+                        f"aesthetic filters (color grade, ducking, or subtitles) require "
+                        f"FRAME_ACCURATE re-encoding."
+                    )
+        return self

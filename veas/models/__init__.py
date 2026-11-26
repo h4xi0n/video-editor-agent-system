@@ -1,0 +1,105 @@
+"""Pydantic v2 domain schemas and JSON Schema export facilities."""
+
+import json
+from pathlib import Path
+from typing import List, Optional
+
+from veas.models.edl import (
+    AudioBed,
+    ColorGradeSpec,
+    ExecutionMode,
+    SubtitleSpec,
+    TimelineEDL,
+    VideoSegment,
+)
+from veas.models.handoff import (
+    ExecutionModeFlag,
+    HandoffBrief,
+    ModelClass,
+    SpawnStatus,
+)
+from veas.models.manifest import (
+    HardwareInfo,
+    RenderManifest,
+    SourceAssetChecksum,
+)
+from veas.models.probe import (
+    AudioStreamInfo,
+    MediaProbeManifest,
+    VideoStreamInfo,
+)
+from veas.models.qc import (
+    AuditStatus,
+    AuditType,
+    AVSyncMetrics,
+    ColorGamutMetrics,
+    LoudnessMetrics,
+    QCAuditReport,
+    RenderMetrics,
+)
+from veas.models.treatment import (
+    CreativeTreatment,
+    NarrativeSection,
+    PacingDirective,
+)
+
+__all__ = [
+    # Probe
+    "VideoStreamInfo",
+    "AudioStreamInfo",
+    "MediaProbeManifest",
+    # Treatment
+    "PacingDirective",
+    "NarrativeSection",
+    "CreativeTreatment",
+    # EDL
+    "ExecutionMode",
+    "VideoSegment",
+    "AudioBed",
+    "ColorGradeSpec",
+    "SubtitleSpec",
+    "TimelineEDL",
+    # QC
+    "AuditStatus",
+    "AuditType",
+    "AVSyncMetrics",
+    "ColorGamutMetrics",
+    "LoudnessMetrics",
+    "RenderMetrics",
+    "QCAuditReport",
+    # Manifest
+    "SourceAssetChecksum",
+    "HardwareInfo",
+    "RenderManifest",
+    # Handoff
+    "ExecutionModeFlag",
+    "SpawnStatus",
+    "ModelClass",
+    "HandoffBrief",
+    # Helper
+    "export_schemas",
+]
+
+
+def export_schemas(output_dir: Optional[Path] = None) -> List[Path]:
+    """Export JSON Schema draft-07 definitions for core VEAS domain models."""
+    target_dir = output_dir or Path(".veas/schemas")
+    target_dir.mkdir(parents=True, exist_ok=True)
+
+    models_to_export = {
+        "MediaProbeManifest": MediaProbeManifest,
+        "CreativeTreatment": CreativeTreatment,
+        "TimelineEDL": TimelineEDL,
+        "QCAuditReport": QCAuditReport,
+        "RenderManifest": RenderManifest,
+        "HandoffBrief": HandoffBrief,
+    }
+
+    generated_paths = []
+    for name, model_cls in models_to_export.items():
+        schema_file = target_dir / f"{name}.schema.json"
+        schema_data = model_cls.model_json_schema()
+        schema_file.write_text(json.dumps(schema_data, indent=2), encoding="utf-8")
+        generated_paths.append(schema_file)
+
+    return generated_paths
