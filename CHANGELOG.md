@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added — VEAS-03: Opt-In Cinematic Transitions, Visual Effects & Smart Crop Analysis
+- **Cinematic Transitions Agent (`veas/creative/transitions_engine.py`, `veas-transitions`)**:
+  - Added `TransitionsEngine` and `TRANSITION_PRESETS` (`dissolve`, `smoothleft`, `smoothright`, `wipeleft`, `fadeblack`, `circleopen`, `zoomin`, `radial`, `whip_pan`, `luma_fade`) for opt-in (`--enabled/--disabled`) beat-aware `xfade` / `acrossfade` transition planning.
+  - Added `veas plan-transitions` CLI command supporting `--enabled/--disabled`, `--preset`, `--duration`, `--beats`, `--json`, `--output`, and `--task-id`.
+- **Cinematic Effects Agent (`veas/creative/effects_engine.py`, `veas-effects`)**:
+  - Added `EffectsEngine` and `EFFECT_PRESETS` (`film_grain`, `vignette`, `halation_glow`, `cinemascope`, `chromatic_aberration`, `ken_burns`, `beat_flash`, `handheld_micro`) for opt-in pure-FFmpeg visual finishing and motion effects.
+  - Added `veas plan-effects` CLI command supporting `--effect`, `--enabled/--disabled`, `--intensity`, `--beats`, `--json`, `--output`, and `--task-id`.
+- **Smart Crop Analysis (`veas/creative/crop_analyzer.py`, `veas-crop-analyzer`)**:
+  - Added `CropAnalyzer`, `parse_aspect_ratio()`, and `is_crop_required()` for conditional aspect-ratio cropping (only when `|src_ar - dst_ar| / dst_ar > tolerance`, e.g., `16:9` → `9:16`) with automatic face/motion/edge-saliency focus detection.
+  - Added `veas analyze-crop` CLI command supporting `--target-ar`, `--tolerance`, `--sample-fps`, `--json`, and `--output`.
+- **Verification**: `uv run pytest tests/ -v` passed `219 passed in 2.02s` (`0` failed, `0` skipped) and `uv run ruff check veas tests` passed (`All checks passed!`).
+
 ### Added — VEAS-02: Slow-Motion Master, Storyline Architect & Universal Agent Compatibility
 - **Slow-Motion Master (`veas/creative/slowmo_master.py`, `skills/veas-slowmo-master/`)**:
   - Added `SlowMoMaster` and `collect_video_paths()` for automated slow-motion candidate detection, FPS-headroom/motion-burst/stability scoring, 3-phase speed-ramp decomposition (`ramp_in`, `slowmo_hold`, `ramp_out`, or `constant`), native HFR `setpts` vs. `minterpolate` optical flow selection, and audio modes (`mute_to_music`, `pitch_preserve`, `ambient_dip`).

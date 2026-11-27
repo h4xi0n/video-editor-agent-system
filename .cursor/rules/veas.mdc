@@ -7,5 +7,5 @@ alwaysApply: false
 # VEAS Cursor Rules
 
 Follow `AGENTS.md` at the repository root as the canonical specification for VEAS.
-Specialist agent prompts are in `skills/*/SKILL.md`, including `veas-slowmo-master` and `veas-storyteller`.
+Specialist agent prompts are in `skills/*/SKILL.md`, including `veas-slowmo-master`, `veas-storyteller`, `veas-transitions`, `veas-effects`, and `veas-crop-analyzer`.
 All Pydantic v2 models in `veas/models/` must remain `ConfigDict(frozen=True, extra="forbid")`.

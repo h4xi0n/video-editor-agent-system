@@ -47,6 +47,12 @@ def evaluate_routing_predicates(handoff: HandoffBrief) -> str:
         return "veas-slowmo-master"
     if handoff.storyline_build:
         return "veas-storyteller"
+    if handoff.cinematic_transitions:
+        return "veas-transitions"
+    if handoff.cinematic_effects:
+        return "veas-effects"
+    if handoff.smart_crop:
+        return "veas-crop-analyzer"
     if handoff.analyze_reference:
         return "veas-ingest"
     if handoff.audio_sync:
@@ -156,6 +162,9 @@ class CoordinatorStateMachine:
             reference_video_path=self.handoff.reference_video_path,
             slow_motion=self.handoff.slow_motion,
             storyline_build=self.handoff.storyline_build,
+            cinematic_transitions=self.handoff.cinematic_transitions,
+            cinematic_effects=self.handoff.cinematic_effects,
+            smart_crop=self.handoff.smart_crop,
         )
         self.save()
         return next_tier

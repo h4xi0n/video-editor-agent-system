@@ -3,6 +3,9 @@
 from pathlib import Path
 from typing import List, Optional, Tuple
 
+from veas.creative.effects_engine import EffectsEngine
+from veas.creative.transitions_engine import TransitionsEngine
+from veas.models.creative import CropAnalysisResult
 from veas.models.edl import ExecutionMode, TimelineEDL
 from veas.utils.paths import sanitize_ffmpeg_filter_path, write_filter_script
 
@@ -58,6 +61,17 @@ def compile_timeline_filtergraph(
     """
     scratch_dir.mkdir(parents=True, exist_ok=True)
 
+    has_transitions = bool(
+        edl.transition_plan
+        and edl.transition_plan.enabled
+        and edl.transition_plan.directives
+    )
+    has_visual_effects = bool(
+        edl.effects_plan
+        and edl.effects_plan.enabled
+        and edl.effects_plan.directives
+    )
+
     # 1. Determine if pure STREAM_COPY can be used
     is_pure_stream_copy = (
         all(
@@ -70,6 +84,9 @@ def compile_timeline_filtergraph(
         and edl.color_grade is None
         and edl.subtitles is None
         and (edl.audio_bed is None or not edl.audio_bed.ducking_enabled)
+        and not has_transitions
+        and not has_visual_effects
+        and not edl.crop_filter
     )
 
     if is_pure_stream_copy:
@@ -129,6 +146,8 @@ def compile_timeline_filtergraph(
             music_idx = file_to_idx[edl.audio_bed.source_path]
 
     filter_chains: List[str] = []
+    effects_engine = EffectsEngine() if has_visual_effects else None
+    transitions_engine = TransitionsEngine() if has_transitions else None
 
     # Segment trim and concat filters
     for i, seg in enumerate(edl.segments):
@@ -146,6 +165,35 @@ def compile_timeline_filtergraph(
         else:
             v_pts = 1.0 / seg.speed_factor
             v_parts.append(f"setpts={v_pts:.4f}*(PTS-STARTPTS)")
+
+        if edl.crop_filter:
+            v_parts.append(edl.crop_filter)
+
+        if effects_engine and edl.effects_plan:
+            seg_dur = (seg.out_point_sec - seg.in_point_sec) / seg.speed_factor
+            for d_idx, directive in enumerate(edl.effects_plan.directives):
+                if directive.scope == "per_segment" and (
+                    directive.segment_id is None or directive.segment_id == seg.segment_id
+                ):
+                    v_parts.append(
+                        effects_engine.build_effect_filter(
+                            directive,
+                            width=edl.target_width,
+                            height=edl.target_height,
+                            fps=edl.target_fps,
+                            duration_sec=seg_dur,
+                            pad_prefix=f"fx_{i}_{d_idx}",
+                        )
+                    )
+
+        if has_transitions:
+            v_parts.append(
+                f"fps={edl.target_fps},"
+                f"scale={edl.target_width}:{edl.target_height}:force_original_aspect_ratio=decrease,"
+                f"pad={edl.target_width}:{edl.target_height}:(ow-iw)/2:(oh-ih)/2,"
+                f"setsar=1,format=yuv420p,settb=AVTB"
+            )
+
         v_trim = ",".join(v_parts) + f"[{v_label}]"
 
         a_parts = [
@@ -165,10 +213,32 @@ def compile_timeline_filtergraph(
         filter_chains.append(v_trim)
         filter_chains.append(a_trim)
 
-    # Concat chain
+    # Concat or xfade/acrossfade transition chain
     n_segs = len(edl.segments)
-    concat_inputs = "".join(f"[v{i}][a{i}]" for i in range(n_segs))
-    filter_chains.append(f"{concat_inputs}concat=n={n_segs}:v=1:a=1[vconcat][aconcat]")
+    if has_transitions and transitions_engine and edl.transition_plan:
+        directives = edl.transition_plan.directives
+        if n_segs == 1 or not directives:
+            filter_chains.append("[v0]null[vconcat]")
+            filter_chains.append("[a0]anull[aconcat]")
+        else:
+            for idx, directive in enumerate(directives):
+                v_left = "v0" if idx == 0 else f"vx{idx}"
+                v_right = f"v{idx + 1}"
+                v_out = "vconcat" if idx == len(directives) - 1 else f"vx{idx + 1}"
+
+                a_left = "a0" if idx == 0 else f"ax{idx}"
+                a_right = f"a{idx + 1}"
+                a_out = "aconcat" if idx == len(directives) - 1 else f"ax{idx + 1}"
+
+                filter_chains.append(
+                    transitions_engine.build_xfade_filter(directive, v_left, v_right, v_out)
+                )
+                filter_chains.append(
+                    transitions_engine.build_acrossfade_filter(directive, a_left, a_right, a_out)
+                )
+    else:
+        concat_inputs = "".join(f"[v{i}][a{i}]" for i in range(n_segs))
+        filter_chains.append(f"{concat_inputs}concat=n={n_segs}:v=1:a=1[vconcat][aconcat]")
 
     curr_v = "[vconcat]"
 
@@ -188,6 +258,23 @@ def compile_timeline_filtergraph(
             combined_cg = ",".join(color_filters)
             filter_chains.append(f"{curr_v}{combined_cg}[vcolor]")
             curr_v = "[vcolor]"
+
+    # Global post-color visual effects
+    if effects_engine and edl.effects_plan:
+        global_directives = [
+            d for d in edl.effects_plan.directives if d.scope == "global"
+        ]
+        for g_idx, directive in enumerate(global_directives):
+            fx_str = effects_engine.build_effect_filter(
+                directive,
+                width=edl.target_width,
+                height=edl.target_height,
+                fps=edl.target_fps,
+                pad_prefix=f"gfx{g_idx}",
+            )
+            out_pad = "[vfx]" if g_idx == len(global_directives) - 1 else f"[vfx_{g_idx}]"
+            filter_chains.append(f"{curr_v}{fx_str}{out_pad}")
+            curr_v = out_pad
 
     # Subtitles burn-in
     if edl.subtitles and edl.subtitles.burn_in:
@@ -266,17 +353,23 @@ def compile_vertical_reframe(
     output_path: Path,
     target_width: int = 1080,
     target_height: int = 1920,
+    crop_result: Optional[CropAnalysisResult] = None,
 ) -> List[str]:
-    """Compile an FFmpeg command to crop and scale 16:9 media into 9:16 vertical video.
+    """Compile an FFmpeg command to crop and scale media into target vertical/custom dimensions.
 
-    Optical Geometry:
-        To reframe a 16:9 horizontal frame (iw x ih) into 9:16 vertical orientation:
-        - Crop Width: cw = ih * 9 / 16 (matching full frame height)
-        - Horizontal Center Offset: x = (iw - cw) / 2 = (iw - ih * 9 / 16) / 2
-        - Vertical Offset: y = 0
-        - Scaling: scaled to target dimensions (target_width x target_height, e.g. 1080x1920).
+    When `crop_result` is provided:
+    - If `crop_result.crop_required` is True and `crop_result.ffmpeg_filter` is set, uses the
+      focus-aware crop filter followed by `scale={target_width}:{target_height}`.
+    - If `crop_result.crop_required` is False, skips cropping and emits only `scale=...`.
+    - When `crop_result` is None, falls back to the classic 16:9 -> 9:16 center crop.
     """
-    filter_expr = f"crop=ih*9/16:ih:(iw-ih*9/16)/2:0,scale={target_width}:{target_height}"
+    if crop_result is not None:
+        if crop_result.crop_required and crop_result.ffmpeg_filter:
+            filter_expr = f"{crop_result.ffmpeg_filter},scale={target_width}:{target_height}"
+        else:
+            filter_expr = f"scale={target_width}:{target_height}"
+    else:
+        filter_expr = f"crop=ih*9/16:ih:(iw-ih*9/16)/2:0,scale={target_width}:{target_height}"
     return [
         "-i",
         str(input_path),

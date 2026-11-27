@@ -254,4 +254,79 @@ def test_universal_agent_adapters_present():
 
     claude_manifest = json.loads((root / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
     assert claude_manifest["skills"] == "./skills"
-    assert claude_manifest["version"] == "1.2.0"
+    assert claude_manifest["version"] == "1.3.0"
+
+
+def test_veas_help_includes_veas03_commands():
+    """VEAS-03: veas --help exposes plan-transitions, plan-effects, and analyze-crop."""
+    runner = CliRunner()
+    result = runner.invoke(main_cli, ["--help"])
+    assert result.exit_code == 0
+    assert "plan-transitions" in result.output
+    assert "plan-effects" in result.output
+    assert "analyze-crop" in result.output
+
+
+def test_veas_plan_transitions_cli(monkeypatch, tmp_path):
+    """VEAS-03: veas plan-transitions --enabled --json outputs valid TransitionPlan JSON."""
+    clip1 = tmp_path / "c1.mp4"
+    clip2 = tmp_path / "c2.mp4"
+    clip1.write_bytes(b"")
+    clip2.write_bytes(b"")
+    monkeypatch.setattr(
+        "veas.creative.crop_analyzer.CropAnalyzer._probe_dimensions",
+        lambda self, _p: (1920, 1080, 4.0),
+    )
+
+    runner = CliRunner()
+    out_file = tmp_path / "transitions.json"
+    result = runner.invoke(
+        main_cli,
+        ["plan-transitions", str(clip1), str(clip2), "--enabled", "--preset", "dissolve", "--json", "-o", str(out_file)],
+    )
+    assert result.exit_code == 0
+    parsed = json.loads(result.output)
+    assert parsed["enabled"] is True
+    assert len(parsed["directives"]) == 1
+    assert out_file.exists()
+
+
+def test_veas_plan_effects_cli(tmp_path):
+    """VEAS-03: veas plan-effects --effect film_grain --json outputs valid EffectsPlan JSON."""
+    runner = CliRunner()
+    out_file = tmp_path / "effects.json"
+    result = runner.invoke(
+        main_cli,
+        ["plan-effects", "--effect", "film_grain", "--effect", "vignette", "--json", "-o", str(out_file)],
+    )
+    assert result.exit_code == 0
+    parsed = json.loads(result.output)
+    assert parsed["enabled"] is True
+    assert [d["preset"] for d in parsed["directives"]] == ["film_grain", "vignette"]
+    assert out_file.exists()
+
+
+def test_veas_analyze_crop_cli(monkeypatch, tmp_path):
+    """VEAS-03: veas analyze-crop --target-ar 9:16 --json outputs valid CropAnalysisResult JSON."""
+    clip = tmp_path / "clip.mp4"
+    clip.write_bytes(b"")
+    monkeypatch.setattr(
+        "veas.creative.crop_analyzer.CropAnalyzer._probe_dimensions",
+        lambda self, _p: (1920, 1080, 5.0),
+    )
+    monkeypatch.setattr(
+        "veas.creative.crop_analyzer.CropAnalyzer._extract_gray_frames",
+        lambda self, *_a, **_kw: [],
+    )
+
+    runner = CliRunner()
+    result = runner.invoke(
+        main_cli,
+        ["analyze-crop", str(clip), "--target-ar", "9:16", "--json"],
+    )
+    assert result.exit_code == 0
+    parsed = json.loads(result.output)
+    assert parsed["crop_required"] is True
+    assert parsed["window"]["width"] == 608
+    assert parsed["window"]["height"] == 1080
+    assert parsed["ffmpeg_filter"] == "crop=608:1080:656:0"

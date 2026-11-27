@@ -1,4 +1,4 @@
 # VEAS Cline Rules
 
 Follow `AGENTS.md` at the repository root and `.veas/context/` for all Video Editor Agent System (VEAS) workflows.
-Specialist skills live in `skills/*/SKILL.md` (`veas-slowmo-master`, `veas-storyteller`, `veas-coordinator`, etc.).
+Specialist skills live in `skills/*/SKILL.md` (`veas-slowmo-master`, `veas-storyteller`, `veas-transitions`, `veas-effects`, `veas-crop-analyzer`, `veas-coordinator`, etc.).

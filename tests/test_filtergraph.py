@@ -236,3 +236,173 @@ def test_compile_slowmo_minterpolate_and_audio_modes(tmp_path):
     assert "setpts=4.0000*(PTS-STARTPTS)" in cmd_str
     assert "atempo=0.50,atempo=0.50" in cmd_str
     assert "afade=t=out:d=0.15,volume=0" in cmd_str
+
+
+def test_compile_xfade_transitions(tmp_path):
+    """VEAS-03: Active TransitionPlan emits normalized streams, xfade, and acrossfade."""
+    import pytest
+
+    from veas.creative.transitions_engine import TransitionsEngine
+
+    segs = [
+        VideoSegment(
+            segment_id="seg_01",
+            source_path=Path("clip1.mp4"),
+            in_point_sec=0.0,
+            out_point_sec=4.0,
+            execution_mode=ExecutionMode.FRAME_ACCURATE,
+        ),
+        VideoSegment(
+            segment_id="seg_02",
+            source_path=Path("clip2.mp4"),
+            in_point_sec=0.0,
+            out_point_sec=5.0,
+            execution_mode=ExecutionMode.FRAME_ACCURATE,
+        ),
+    ]
+    plan = TransitionsEngine().plan_transitions(segs, enabled=True, preset="dissolve", duration_sec=0.5)
+    edl = TimelineEDL(task_id="XFADE-01", segments=segs, transition_plan=plan)
+    cmd, _ = compile_timeline_filtergraph(edl, tmp_path)
+    cmd_str = " ".join(cmd)
+    assert "setsar=1,format=yuv420p,settb=AVTB" in cmd_str
+    assert "xfade=transition=dissolve:duration=0.500:offset=3.500" in cmd_str
+    assert "acrossfade=d=0.500:c1=tri:c2=tri" in cmd_str
+    assert "concat=n=" not in cmd_str
+
+    # STREAM_COPY must be rejected when active transition_plan is set
+    with pytest.raises(ValueError, match="STREAM_COPY"):
+        TimelineEDL(
+            task_id="XFADE-ERR",
+            segments=[
+                VideoSegment(
+                    segment_id="s1",
+                    source_path=Path("a.mp4"),
+                    in_point_sec=0.0,
+                    out_point_sec=4.0,
+                    execution_mode=ExecutionMode.STREAM_COPY,
+                ),
+                VideoSegment(
+                    segment_id="s2",
+                    source_path=Path("b.mp4"),
+                    in_point_sec=0.0,
+                    out_point_sec=4.0,
+                    execution_mode=ExecutionMode.STREAM_COPY,
+                ),
+            ],
+            transition_plan=plan,
+        )
+
+
+def test_compile_transitions_disabled_preserves_concat(tmp_path):
+    """VEAS-03: Disabled TransitionPlan preserves standard concat and STREAM_COPY."""
+    from veas.creative.transitions_engine import TransitionsEngine
+
+    segs = [
+        VideoSegment(
+            segment_id="seg_01",
+            source_path=Path("clip1.mp4"),
+            in_point_sec=0.0,
+            out_point_sec=4.0,
+            execution_mode=ExecutionMode.STREAM_COPY,
+        ),
+        VideoSegment(
+            segment_id="seg_02",
+            source_path=Path("clip2.mp4"),
+            in_point_sec=0.0,
+            out_point_sec=5.0,
+            execution_mode=ExecutionMode.STREAM_COPY,
+        ),
+    ]
+    plan = TransitionsEngine().plan_transitions(segs, enabled=False)
+    edl = TimelineEDL(task_id="NO-XFADE", segments=segs, transition_plan=plan)
+    cmd, _ = compile_timeline_filtergraph(edl, tmp_path)
+    assert "-c" in cmd
+    assert "copy" in cmd
+
+
+def test_compile_cinematic_effects_chain(tmp_path):
+    """VEAS-03: Active EffectsPlan places per_segment effects in [vi] and global effects post-color."""
+    from veas.creative.effects_engine import EffectsEngine
+
+    fx_plan = EffectsEngine().plan_effects(
+        ["ken_burns", "film_grain", "vignette"],
+        enabled=True,
+    )
+    edl = TimelineEDL(
+        task_id="FX-01",
+        segments=[
+            VideoSegment(
+                segment_id="seg_01",
+                source_path=Path("clip.mp4"),
+                in_point_sec=0.0,
+                out_point_sec=5.0,
+                execution_mode=ExecutionMode.FRAME_ACCURATE,
+            )
+        ],
+        color_grade=ColorGradeSpec(contrast=1.1),
+        effects_plan=fx_plan,
+        subtitles=SubtitleSpec(transcript_path=Path("subs.srt"), burn_in=True),
+    )
+    cmd, _ = compile_timeline_filtergraph(edl, tmp_path)
+    cmd_str = " ".join(cmd)
+    assert "scale=iw*1.175:-1" in cmd_str
+    assert "noise=alls=13:allf=t+u" in cmd_str
+    assert "vignette=angle=" in cmd_str
+    assert cmd_str.index("[vcolor]") < cmd_str.index("[vfx]") < cmd_str.index("[vsub]")
+
+
+def test_compile_smart_crop_integration(tmp_path):
+    """VEAS-03: compile_vertical_reframe respects CropAnalysisResult crop_required gate."""
+    from veas.models.creative import CropAnalysisResult, CropWindow
+
+    noop = CropAnalysisResult(
+        source_path="in.mp4",
+        source_width=1920,
+        source_height=1080,
+        target_aspect_ratio="16:9",
+        crop_required=False,
+        mode="identity",
+        window=CropWindow(x=0, y=0, width=1920, height=1080),
+        ffmpeg_filter=None,
+    )
+    cmd_noop = " ".join(compile_vertical_reframe(Path("in.mp4"), Path("out.mp4"), 1920, 1080, crop_result=noop))
+    assert "crop=" not in cmd_noop
+    assert "scale=1920:1080" in cmd_noop
+
+    active = CropAnalysisResult(
+        source_path="in.mp4",
+        source_width=1920,
+        source_height=1080,
+        target_aspect_ratio="9:16",
+        crop_required=True,
+        mode="static",
+        window=CropWindow(x=800, y=0, width=608, height=1080),
+        ffmpeg_filter="crop=608:1080:800:0",
+    )
+    cmd_active = " ".join(compile_vertical_reframe(Path("in.mp4"), Path("out.mp4"), 1080, 1920, crop_result=active))
+    assert "crop=608:1080:800:0,scale=1080:1920" in cmd_active
+
+
+def test_long_beat_flash_triggers_script_offload(tmp_path):
+    """VEAS-03: beat_flash with 120+ beats (> 4,000 chars) offloads to -filter_complex_script."""
+    from veas.creative.effects_engine import EffectsEngine
+
+    beats = [round(0.5 * i, 3) for i in range(130)]
+    fx_plan = EffectsEngine().plan_effects(["beat_flash"], enabled=True, beat_times=beats)
+    edl = TimelineEDL(
+        task_id="LONG-BEAT-FLASH",
+        segments=[
+            VideoSegment(
+                segment_id="seg_01",
+                source_path=Path("clip.mp4"),
+                in_point_sec=0.0,
+                out_point_sec=65.0,
+                execution_mode=ExecutionMode.FRAME_ACCURATE,
+            )
+        ],
+        effects_plan=fx_plan,
+    )
+    cmd, script_path = compile_timeline_filtergraph(edl, tmp_path)
+    assert script_path is not None
+    assert script_path.exists()
+    assert "-filter_complex_script" in cmd

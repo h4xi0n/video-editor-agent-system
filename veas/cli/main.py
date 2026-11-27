@@ -398,6 +398,197 @@ def build_storyline(
         )
 
 
+@cli.command("plan-transitions")
+@click.argument("paths", nargs=-1, required=True, type=click.Path(exists=True))
+@click.option("--enabled/--disabled", default=False, show_default=True, help="Opt-in gate for transitions.")
+@click.option("--preset", default="dissolve", show_default=True, help="Curated xfade preset name.")
+@click.option("--duration", type=float, default=None, help="Optional transition duration in seconds.")
+@click.option("--beats", type=click.Path(exists=True), default=None, help="Optional JSON file with beat timestamps.")
+@click.option("--json", "as_json", is_flag=True, default=False, help="Emit raw TransitionPlan JSON to stdout.")
+@click.option("--output", "-o", type=click.Path(), default=None, help="Optional file path to write TransitionPlan JSON.")
+@click.option("--task-id", "-t", default="VEAS-03", show_default=True)
+def plan_transitions(
+    paths: tuple[str, ...],
+    enabled: bool,
+    preset: str,
+    duration: float | None,
+    beats: str | None,
+    as_json: bool,
+    output: str | None,
+    task_id: str,
+) -> None:
+    """Plan opt-in beat-aware xfade/acrossfade transitions across video clips."""
+    from veas.creative.crop_analyzer import CropAnalyzer
+    from veas.creative.transitions_engine import TRANSITION_PRESETS, TransitionsEngine
+    from veas.models.edl import VideoSegment
+
+    if preset not in TRANSITION_PRESETS:
+        raise click.ClickException(
+            f"Unknown transition preset '{preset}'. Available: {', '.join(TRANSITION_PRESETS)}"
+        )
+
+    probe_helper = CropAnalyzer()
+    segments: list[VideoSegment] = []
+    for idx, raw_path in enumerate(paths):
+        p = Path(raw_path)
+        _w, _h, dur = probe_helper._probe_dimensions(p)
+        segments.append(
+            VideoSegment(
+                segment_id=f"seg_{idx:02d}",
+                source_path=p,
+                in_point_sec=0.0,
+                out_point_sec=max(0.5, dur),
+            )
+        )
+
+    beat_times: list[float] | None = None
+    if beats:
+        beat_data = json.loads(Path(beats).read_text(encoding="utf-8"))
+        if isinstance(beat_data, dict):
+            beat_times = [float(x) for x in beat_data.get("beat_times", [])]
+        elif isinstance(beat_data, list):
+            beat_times = [float(x) for x in beat_data]
+
+    engine = TransitionsEngine()
+    plan = engine.plan_transitions(
+        segments,
+        enabled=enabled,
+        preset=preset,  # type: ignore[arg-type]
+        duration_sec=duration,
+        beat_times=beat_times,
+        task_id=task_id,
+    )
+
+    if output:
+        out_path = Path(output)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(plan.model_dump_json(indent=2), encoding="utf-8")
+
+    if as_json:
+        click.echo(plan.model_dump_json(indent=2))
+        return
+
+    click.echo(
+        f"TransitionPlan [{plan.task_id}] enabled={plan.enabled} "
+        f"directives={len(plan.directives)} overlap={plan.total_overlap_sec:.2f}s "
+        f"effective_duration={plan.effective_duration_sec:.2f}s"
+    )
+    for d in plan.directives:
+        click.echo(
+            f"  {d.from_segment_id} -> {d.to_segment_id} | {d.preset} "
+            f"dur={d.duration_sec:.3f}s offset={d.offset_sec:.3f}s beat_snapped={d.beat_snapped}"
+        )
+
+
+@cli.command("plan-effects")
+@click.option("--effect", "-e", "effects", multiple=True, help="Effect preset name (repeatable).")
+@click.option("--enabled/--disabled", default=None, help="Opt-in gate (auto-enabled if --effect is passed).")
+@click.option("--intensity", type=float, default=0.5, show_default=True, help="Default effect intensity [0.0-1.0].")
+@click.option("--beats", type=click.Path(exists=True), default=None, help="Optional JSON file with beat timestamps.")
+@click.option("--json", "as_json", is_flag=True, default=False, help="Emit raw EffectsPlan JSON to stdout.")
+@click.option("--output", "-o", type=click.Path(), default=None, help="Optional file path to write EffectsPlan JSON.")
+@click.option("--task-id", "-t", default="VEAS-03", show_default=True)
+def plan_effects(
+    effects: tuple[str, ...],
+    enabled: bool | None,
+    intensity: float,
+    beats: str | None,
+    as_json: bool,
+    output: str | None,
+    task_id: str,
+) -> None:
+    """Plan opt-in pure-FFmpeg visual finishing and motion effects."""
+    from veas.creative.effects_engine import EFFECT_PRESETS, EffectsEngine
+
+    for eff in effects:
+        if eff not in EFFECT_PRESETS:
+            raise click.ClickException(
+                f"Unknown effect preset '{eff}'. Available: {', '.join(EFFECT_PRESETS)}"
+            )
+
+    resolved_enabled = bool(effects) if enabled is None else enabled
+    beat_times: list[float] | None = None
+    if beats:
+        beat_data = json.loads(Path(beats).read_text(encoding="utf-8"))
+        if isinstance(beat_data, dict):
+            beat_times = [float(x) for x in beat_data.get("beat_times", [])]
+        elif isinstance(beat_data, list):
+            beat_times = [float(x) for x in beat_data]
+
+    engine = EffectsEngine()
+    intensities = {eff: intensity for eff in effects}
+    plan = engine.plan_effects(
+        list(effects),  # type: ignore[arg-type]
+        enabled=resolved_enabled,
+        intensities=intensities,
+        beat_times=beat_times,
+        task_id=task_id,
+    )
+
+    if output:
+        out_path = Path(output)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(plan.model_dump_json(indent=2), encoding="utf-8")
+
+    if as_json:
+        click.echo(plan.model_dump_json(indent=2))
+        return
+
+    click.echo(
+        f"EffectsPlan [{plan.task_id}] enabled={plan.enabled} directives={len(plan.directives)}"
+    )
+    for d in plan.directives:
+        click.echo(
+            f"  [{d.scope}] {d.preset} intensity={d.intensity:.2f} -> "
+            f"{engine.build_effect_filter(d)}"
+        )
+
+
+@cli.command("analyze-crop")
+@click.argument("input_path", type=click.Path(exists=True))
+@click.option("--target-ar", default="9:16", show_default=True, help="Target aspect ratio (e.g. 9:16, 4:5, 1:1, 16:9).")
+@click.option("--tolerance", type=float, default=0.02, show_default=True, help="Relative aspect-ratio tolerance.")
+@click.option("--sample-fps", type=float, default=2.0, show_default=True, help="Frame sampling rate in FPS.")
+@click.option("--json", "as_json", is_flag=True, default=False, help="Emit raw CropAnalysisResult JSON to stdout.")
+@click.option("--output", "-o", type=click.Path(), default=None, help="Optional file path to write CropAnalysisResult JSON.")
+def analyze_crop(
+    input_path: str,
+    target_ar: str,
+    tolerance: float,
+    sample_fps: float,
+    as_json: bool,
+    output: str | None,
+) -> None:
+    """Conditionally analyze aspect ratio and subject focus for smart reframing."""
+    from veas.creative.crop_analyzer import CropAnalyzer
+
+    analyzer = CropAnalyzer()
+    result = analyzer.analyze_crop(
+        Path(input_path),
+        target_aspect_ratio=target_ar,
+        tolerance=tolerance,
+        sample_fps=sample_fps,
+    )
+
+    if output:
+        out_path = Path(output)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(result.model_dump_json(indent=2), encoding="utf-8")
+
+    if as_json:
+        click.echo(result.model_dump_json(indent=2))
+        return
+
+    click.echo(
+        f"CropAnalysis [{Path(result.source_path).name}] "
+        f"{result.source_width}x{result.source_height} -> {result.target_aspect_ratio} | "
+        f"crop_required={result.crop_required} mode={result.mode} "
+        f"window=({result.window.x},{result.window.y},{result.window.width}x{result.window.height})"
+    )
+    if result.ffmpeg_filter:
+        click.echo(f"  filter: {result.ffmpeg_filter}")
+
+
 def main():
     cli()
 

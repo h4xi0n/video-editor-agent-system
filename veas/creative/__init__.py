@@ -7,11 +7,14 @@ from veas.creative.creative_director_ext import (
     build_director_prompt,
     build_shot_rhythm_instruction,
 )
+from veas.creative.crop_analyzer import CropAnalyzer
+from veas.creative.effects_engine import EffectsEngine
 from veas.creative.pacing_engine import PacingEngine
 from veas.creative.reference_analyzer import ReferenceAnalyzer
 from veas.creative.slowmo_master import SlowMoMaster
 from veas.creative.storyline_engine import StorylineEngine
 from veas.creative.style_transfer import StyleTransfer
+from veas.creative.transitions_engine import TransitionsEngine
 
 __all__ = [
     "ReferenceAnalyzer",
@@ -19,6 +22,9 @@ __all__ = [
     "StyleTransfer",
     "SlowMoMaster",
     "StorylineEngine",
+    "TransitionsEngine",
+    "EffectsEngine",
+    "CropAnalyzer",
     "SHOT_TYPE_SEQUENCES",
     "EMOTIONAL_ARC_PROMPTS",
     "CINEMATOGRAPHIC_PRINCIPLES",

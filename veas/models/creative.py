@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from typing import List, Literal, Tuple
+from typing import Dict, List, Literal, Optional, Tuple, Union
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -505,3 +505,177 @@ class StorylinePlan(BaseModel):
         default_factory=dict,
         description="Count of StoryBeat entries per act",
     )
+
+
+# ---------------------------------------------------------------------------
+# VEAS-03: Cinematic Transitions, Cinematic Effects & Smart Crop
+# ---------------------------------------------------------------------------
+
+TransitionPresetName = Literal[
+    "dissolve",
+    "smoothleft",
+    "smoothright",
+    "wipeleft",
+    "fadeblack",
+    "circleopen",
+    "zoomin",
+    "radial",
+    "whip_pan",
+    "luma_fade",
+]
+
+AcrossfadeCurve = Literal["tri", "qsin", "esin", "exp", "log", "nofade"]
+
+EffectPresetName = Literal[
+    "film_grain",
+    "vignette",
+    "halation_glow",
+    "cinemascope",
+    "chromatic_aberration",
+    "ken_burns",
+    "beat_flash",
+    "handheld_micro",
+]
+
+
+class TransitionPreset(BaseModel):
+    """Curated FFmpeg xfade + acrossfade transition preset definition."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    name: TransitionPresetName
+    xfade_name: str = Field(min_length=1, description="Underlying FFmpeg xfade transition name")
+    default_duration_sec: float = Field(..., gt=0.0, le=5.0)
+    audio_curve: AcrossfadeCurve = "tri"
+    description: str = Field(min_length=1)
+
+
+class TransitionDirective(BaseModel):
+    """A single planned transition between two adjacent timeline segments."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    from_segment_id: str = Field(min_length=1)
+    to_segment_id: str = Field(min_length=1)
+    preset: TransitionPresetName = "dissolve"
+    duration_sec: float = Field(..., gt=0.0, le=5.0)
+    offset_sec: float = Field(..., ge=0.0, description="FFmpeg xfade offset in seconds")
+    audio_curve: AcrossfadeCurve = "tri"
+    beat_snapped: bool = False
+
+
+class TransitionPlan(BaseModel):
+    """Complete opt-in transition schedule for a multi-segment timeline."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    task_id: str = Field(default="VEAS-03", min_length=1)
+    enabled: bool = False
+    directives: List[TransitionDirective] = Field(default_factory=list)
+    total_overlap_sec: float = Field(default=0.0, ge=0.0)
+    effective_duration_sec: float = Field(..., ge=0.0)
+
+    @model_validator(mode="after")
+    def validate_opt_in_gate(self) -> TransitionPlan:
+        if not self.enabled and self.directives:
+            raise ValueError("TransitionPlan with enabled=False must have empty directives")
+        if not self.enabled and self.total_overlap_sec != 0.0:
+            raise ValueError("TransitionPlan with enabled=False must have total_overlap_sec=0.0")
+        return self
+
+
+class EffectPreset(BaseModel):
+    """Curated pure-FFmpeg visual effect preset definition."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    name: EffectPresetName
+    scope: Literal["per_segment", "global"] = "global"
+    default_intensity: float = Field(default=0.5, ge=0.0, le=1.0)
+    description: str = Field(min_length=1)
+
+
+class EffectDirective(BaseModel):
+    """A single configured visual effect directive."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    preset: EffectPresetName
+    scope: Literal["per_segment", "global"] = "global"
+    intensity: float = Field(default=0.5, ge=0.0, le=1.0)
+    segment_id: Optional[str] = Field(
+        default=None,
+        description="Target segment_id when scope == 'per_segment'; None applies to all segments",
+    )
+    params: Dict[str, Union[float, str, bool]] = Field(
+        default_factory=dict,
+        description="Optional preset-specific overrides (e.g. aspect_ratio, zoom_end)",
+    )
+
+
+class EffectsPlan(BaseModel):
+    """Complete opt-in visual effects stack."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    task_id: str = Field(default="VEAS-03", min_length=1)
+    enabled: bool = False
+    directives: List[EffectDirective] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def validate_opt_in_gate(self) -> EffectsPlan:
+        if not self.enabled and self.directives:
+            raise ValueError("EffectsPlan with enabled=False must have empty directives")
+        return self
+
+
+class CropWindow(BaseModel):
+    """Bounding box for a video crop in source pixel coordinates."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    x: int = Field(..., ge=0)
+    y: int = Field(..., ge=0)
+    width: int = Field(..., gt=0)
+    height: int = Field(..., gt=0)
+
+
+class CropKeyframe(BaseModel):
+    """Temporally smoothed focus-tracking crop origin at a timestamp."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    timestamp_sec: float = Field(..., ge=0.0)
+    x: int = Field(..., ge=0)
+    y: int = Field(..., ge=0)
+    confidence: float = Field(default=1.0, ge=0.0, le=1.0)
+    source: Literal["face", "saliency", "center", "cropdetect"] = "saliency"
+
+
+class CropAnalysisResult(BaseModel):
+    """Output of conditional aspect-ratio and focus-aware crop analysis."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    source_path: str = Field(min_length=1)
+    source_width: int = Field(..., gt=0)
+    source_height: int = Field(..., gt=0)
+    target_aspect_ratio: str = Field(min_length=1)
+    crop_required: bool
+    mode: Literal["identity", "static", "keyframed"]
+    window: CropWindow
+    keyframes: List[CropKeyframe] = Field(default_factory=list)
+    mean_confidence: float = Field(default=1.0, ge=0.0, le=1.0)
+    ffmpeg_filter: Optional[str] = None
+
+    @model_validator(mode="after")
+    def validate_crop_bounds(self) -> CropAnalysisResult:
+        if self.window.x + self.window.width > self.source_width:
+            raise ValueError("CropWindow exceeds source_width")
+        if self.window.y + self.window.height > self.source_height:
+            raise ValueError("CropWindow exceeds source_height")
+        if self.crop_required and (self.window.width % 2 != 0 or self.window.height % 2 != 0):
+            raise ValueError("Active crop dimensions must be even for yuv420p encoding")
+        if not self.crop_required and self.mode != "identity":
+            raise ValueError("When crop_required=False, mode must be 'identity'")
+        return self

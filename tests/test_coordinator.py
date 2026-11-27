@@ -202,3 +202,60 @@ def test_route_veas02_slow_motion_and_storyline(tmp_path):
     machine.transition_next_tier("veas-storyteller")
     assert machine.handoff.slow_motion is True
     assert machine.handoff.storyline_build is True
+
+
+def test_route_veas03_flags_and_handoff_roundtrip(tmp_path):
+    """VEAS-03: Zero-token routing for transitions, effects, smart_crop + YAML roundtrip."""
+    t_brief = HandoffBrief(
+        task_id="TRANS-ROUTE",
+        target_agent="veas-coordinator",
+        goal="Plan transitions",
+        deliverable="TransitionPlan",
+        cinematic_transitions=True,
+    )
+    assert evaluate_routing_predicates(t_brief) == "veas-transitions"
+
+    e_brief = HandoffBrief(
+        task_id="FX-ROUTE",
+        target_agent="veas-coordinator",
+        goal="Plan effects",
+        deliverable="EffectsPlan",
+        cinematic_effects=True,
+    )
+    assert evaluate_routing_predicates(e_brief) == "veas-effects"
+
+    c_brief = HandoffBrief(
+        task_id="CROP-ROUTE",
+        target_agent="veas-coordinator",
+        goal="Analyze crop",
+        deliverable="CropAnalysisResult",
+        smart_crop=True,
+    )
+    assert evaluate_routing_predicates(c_brief) == "veas-crop-analyzer"
+
+    # Handoff IO roundtrip
+    combined = HandoffBrief(
+        task_id="VEAS03-IO",
+        target_agent="veas-coordinator",
+        goal="Roundtrip",
+        deliverable="Done",
+        cinematic_transitions=True,
+        cinematic_effects=True,
+        smart_crop=True,
+    )
+    handoff_file = tmp_path / "VEAS03-IO.md"
+    write_handoff(combined, handoff_file)
+    loaded = read_handoff(handoff_file)
+    assert loaded.cinematic_transitions is True
+    assert loaded.cinematic_effects is True
+    assert loaded.smart_crop is True
+
+    # State machine forwarding
+    machine = CoordinatorStateMachine(task_id="FWD-03", workspace_root=tmp_path)
+    machine.handoff = machine.handoff.model_copy(
+        update={"cinematic_transitions": True, "cinematic_effects": True, "smart_crop": True}
+    )
+    machine.transition_next_tier("veas-transitions")
+    assert machine.handoff.cinematic_transitions is True
+    assert machine.handoff.cinematic_effects is True
+    assert machine.handoff.smart_crop is True

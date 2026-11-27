@@ -68,3 +68,8 @@ class HandoffBrief(BaseModel):
     reference_video_path: Optional[str] = None
     slow_motion: bool = False
     storyline_build: bool = False
+
+    # VEAS-03 routing predicate flags
+    cinematic_transitions: bool = False
+    cinematic_effects: bool = False
+    smart_crop: bool = False

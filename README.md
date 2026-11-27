@@ -96,9 +96,12 @@ VEAS decouples **creative intent** (narrative pacing, tone, and editorial direct
 | **Tier 3** | `veas-audiosync` | Solves acoustic delay $\Delta t$ between scratch audio and studio mics via FFT cross-correlation. |
 | **Tier 3** | `veas-editor` | Generates declarative Pydantic v2 `TimelineEDL` models, cutting dead air and assembling tracks. |
 | **Tier 3** | `veas-slowmo-master` | Detects cinematic slow-motion candidates, builds speed-ramp segments, and selects native HFR `setpts` vs. `minterpolate` optical flow (`SlowMoMaster`). |
+| **Tier 3** | `veas-transitions` | Plans opt-in, beat-aware FFmpeg `xfade` / `acrossfade` transitions across curated presets (`TransitionsEngine`). |
 | **Tier 4** | `veas-colorist` | Injects 3D LUTs, parametric tone curves, and ensures Rec.709 broadcast legal gamut. |
 | **Tier 4** | `veas-soundengineer`| Balances audio dialogue, applies sidechain ducking (-14 dB), and masters to EBU R128 (-14 LUFS). |
 | **Tier 4** | `veas-motion` | Generates word-highlighted ASS subtitles and graphic overlays. |
+| **Tier 4** | `veas-effects` | Applies opt-in pure-FFmpeg visual finishing and motion effects (`EffectsEngine`). |
+| **Tier 4** | `veas-crop-analyzer` | Conditionally analyzes aspect ratios (`16:9` → `9:16`, `4:5`, `1:1`) with face/motion/edge-saliency focus detection (`CropAnalyzer`). |
 | **Tier 5** | `veas-qc-auditor` | Dispatches the **Quality Quartet** (`avsync`, `color`, `loudness`, `render`) to verify broadcast readiness. |
 | **Tier 5** | `veas-render-executor` | Compiles optimized FFmpeg filtergraphs and streams hardware-accelerated transcoding. |
 | **Tier 6** | `veas-master-reviewer`| Enforces Step 0–0o review gates; verifies QC audit reports before final signoff. |
@@ -193,6 +196,9 @@ VEAS includes a modular **Creative Intelligence Layer** for reference-driven fil
 - **`creative_director_ext`** (`veas/creative/creative_director_ext.py`): Provides `SHOT_TYPE_SEQUENCES`, `EMOTIONAL_ARC_PROMPTS`, `CINEMATOGRAPHIC_PRINCIPLES`, `build_director_prompt()`, and `build_shot_rhythm_instruction()` for director prompt enrichment.
 - **Slow-Motion Master (`veas-slowmo-master` / `SlowMoMaster`)** (`veas/creative/slowmo_master.py`): Automatically detects cinematic slow-motion candidates using FPS headroom, motion-burst, and stability scoring; decomposes candidates into 3-phase speed-ramps (`ramp_in`, `slowmo_hold`, `ramp_out`) or `constant` holds; selects native HFR `setpts` vs. `minterpolate` optical flow (`use_minterpolate = (source_fps * rec_speed) < (eff_target_fps * 0.8)`); and supports `mute_to_music`, `pitch_preserve`, and `ambient_dip` audio modes.
 - **Storyline Architect (`veas-storyteller` / `StorylineEngine`)** (`veas/creative/storyline_engine.py`): Profiles raw video clips (motion, CIELAB dominant palette, stability, and `shot_role`: `establishing`, `action`, `detail`, `atmospheric`) and analyzes music tracks (BPM, beat grid, energy envelope, drop timestamp) to synthesize a 5-act narrative storyline (`Hook -> Setup -> Rising Action -> Climax -> Resolution`) exportable as a `StorylinePlan` and `TimelineEDL`.
+- **Cinematic Transitions Agent (`veas-transitions` / `TransitionsEngine`)** (`veas/creative/transitions_engine.py`): Opt-in (`--enabled/--disabled`) beat-aware `xfade` / `acrossfade` transition planner supporting 10 curated `TRANSITION_PRESETS` (`dissolve`, `smoothleft`, `smoothright`, `wipeleft`, `fadeblack`, `circleopen`, `zoomin`, `radial`, `whip_pan`, `luma_fade`).
+- **Cinematic Effects Agent (`veas-effects` / `EffectsEngine`)** (`veas/creative/effects_engine.py`): Opt-in pure-FFmpeg visual finishing and motion effects planner supporting 8 `EFFECT_PRESETS` (`film_grain`, `vignette`, `halation_glow`, `cinemascope`, `chromatic_aberration`, `ken_burns`, `beat_flash`, `handheld_micro`).
+- **Smart Crop Analysis (`veas-crop-analyzer` / `CropAnalyzer`)** (`veas/creative/crop_analyzer.py`): Conditional aspect-ratio cropping (`is_crop_required` checks `|src_ar - dst_ar| / dst_ar > tolerance`, only cropping when required, e.g., `16:9` → `9:16`) with automatic face/motion/edge-saliency focus detection.
 
 ### 8 Cinematic Mood Profiles
 
@@ -250,13 +256,44 @@ veas build-storyline --clips assets/raw_clips/ --music assets/soundtrack.mp3 --t
 #   --edl-out PATH               Optional file path to write compiled TimelineEDL JSON
 #   --task-id, -t TEXT           Task ID (default: VEAS-02)
 
-# 6. Assemble complete video project with natural language prompt
+# 6. Plan opt-in beat-aware xfade/acrossfade transitions across video clips
+veas plan-transitions assets/clip1.mp4 assets/clip2.mp4 --enabled --preset dissolve --duration 0.5 --output .veas/context/creative/transitions.json
+# Options:
+#   --enabled / --disabled       Opt-in gate for transitions (default: disabled)
+#   --preset TEXT                Curated xfade preset name (default: dissolve)
+#   --duration FLOAT             Optional transition duration in seconds
+#   --beats PATH                 Optional JSON file with beat timestamps
+#   --json                       Emit raw TransitionPlan JSON to stdout
+#   --output, -o PATH            Optional file path to write TransitionPlan JSON
+#   --task-id, -t TEXT           Task ID (default: VEAS-03)
+
+# 7. Plan opt-in pure-FFmpeg visual finishing and motion effects
+veas plan-effects --effect film_grain --effect vignette --intensity 0.5 --output .veas/context/creative/effects.json
+# Options:
+#   --effect, -e TEXT            Effect preset name (repeatable)
+#   --enabled / --disabled       Opt-in gate (auto-enabled if --effect is passed)
+#   --intensity FLOAT            Default effect intensity [0.0-1.0] (default: 0.5)
+#   --beats PATH                 Optional JSON file with beat timestamps
+#   --json                       Emit raw EffectsPlan JSON to stdout
+#   --output, -o PATH            Optional file path to write EffectsPlan JSON
+#   --task-id, -t TEXT           Task ID (default: VEAS-03)
+
+# 8. Conditionally analyze aspect ratio and subject focus for smart reframing
+veas analyze-crop assets/raw_take.mp4 --target-ar 9:16 --tolerance 0.02 --sample-fps 2.0 --output .veas/context/creative/crop.json
+# Options:
+#   --target-ar TEXT             Target aspect ratio (e.g. 9:16, 4:5, 1:1, 16:9) (default: 9:16)
+#   --tolerance FLOAT            Relative aspect-ratio tolerance (default: 0.02)
+#   --sample-fps FLOAT           Frame sampling rate in FPS (default: 2.0)
+#   --json                       Emit raw CropAnalysisResult JSON to stdout
+#   --output, -o PATH            Optional file path to write CropAnalysisResult JSON
+
+# 9. Assemble complete video project with natural language prompt
 veas assemble "Create a tutorial cut: remove dead air, sync studio mic, apply filmic grade, export 16:9 and 9:16"
 
-# 7. Run standalone Quality Control Quartet audit
+# 10. Run standalone Quality Control Quartet audit
 veas qc dist/master.mp4
 
-# 8. Check workspace workflow status
+# 11. Check workspace workflow status
 veas status
 ```
 

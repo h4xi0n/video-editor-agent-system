@@ -85,6 +85,9 @@ def read_handoff(file_path: Path) -> HandoffBrief:
     vertical_reframe = get_bool("VERTICAL_REFRAME") or get_bool("VERT")
     run_qc = get_bool("RUN_QC") or get_bool("QC")
     remediation = get_bool("REMEDIATION") or get_bool("REM")
+    cinematic_transitions = get_bool("CINEMATIC_TRANSITIONS") or get_bool("TRANSITIONS")
+    cinematic_effects = get_bool("CINEMATIC_EFFECTS") or get_bool("EFFECTS")
+    smart_crop = get_bool("SMART_CROP") or get_bool("CROP")
 
     return HandoffBrief(
         task_id=task_id,
@@ -106,6 +109,9 @@ def read_handoff(file_path: Path) -> HandoffBrief:
         vertical_reframe=vertical_reframe,
         run_qc=run_qc,
         remediation=remediation,
+        cinematic_transitions=cinematic_transitions,
+        cinematic_effects=cinematic_effects,
+        smart_crop=smart_crop,
     )
 
 
@@ -165,6 +171,12 @@ def write_handoff(brief: HandoffBrief, file_path: Path) -> Path:
         lines.append("RUN_QC: yes")
     if brief.remediation:
         lines.append("REMEDIATION: yes")
+    if brief.cinematic_transitions:
+        lines.append("CINEMATIC_TRANSITIONS: yes")
+    if brief.cinematic_effects:
+        lines.append("CINEMATIC_EFFECTS: yes")
+    if brief.smart_crop:
+        lines.append("SMART_CROP: yes")
 
     lines.append("DONE")
 

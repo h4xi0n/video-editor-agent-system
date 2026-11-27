@@ -5,11 +5,19 @@ from pathlib import Path
 from typing import List, Optional
 
 from veas.models.creative import (
+    AcrossfadeCurve,
     AudioProfile,
     ClipProfile,
     ColorGradeProfile,
     CreativeStyleProfile,
+    CropAnalysisResult,
+    CropKeyframe,
+    CropWindow,
     DominantPalette,
+    EffectDirective,
+    EffectPreset,
+    EffectPresetName,
+    EffectsPlan,
     MotionProfile,
     MusicStructure,
     MusicZone,
@@ -23,6 +31,10 @@ from veas.models.creative import (
     StoryBeat,
     StorylinePlan,
     SubtitleStyleProfile,
+    TransitionDirective,
+    TransitionPlan,
+    TransitionPreset,
+    TransitionPresetName,
 )
 from veas.models.edl import (
     AudioBed,
@@ -115,6 +127,18 @@ __all__ = [
     "MusicStructure",
     "StoryBeat",
     "StorylinePlan",
+    "TransitionPresetName",
+    "AcrossfadeCurve",
+    "EffectPresetName",
+    "TransitionPreset",
+    "TransitionDirective",
+    "TransitionPlan",
+    "EffectPreset",
+    "EffectDirective",
+    "EffectsPlan",
+    "CropWindow",
+    "CropKeyframe",
+    "CropAnalysisResult",
     # Helper
     "export_schemas",
 ]
@@ -136,6 +160,9 @@ def export_schemas(output_dir: Optional[Path] = None) -> List[Path]:
         "CreativeStyleProfile": CreativeStyleProfile,
         "SlowMotionPlan": SlowMotionPlan,
         "StorylinePlan": StorylinePlan,
+        "TransitionPlan": TransitionPlan,
+        "EffectsPlan": EffectsPlan,
+        "CropAnalysisResult": CropAnalysisResult,
     }
 
     generated_paths = []

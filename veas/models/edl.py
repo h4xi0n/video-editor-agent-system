@@ -6,6 +6,8 @@ from typing import List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from veas.models.creative import EffectsPlan, TransitionPlan
+
 
 class ExecutionMode(str, Enum):
     """Rendering execution mode for video segments."""
@@ -102,24 +104,40 @@ class TimelineEDL(BaseModel):
     audio_bed: Optional[AudioBed] = None
     color_grade: Optional[ColorGradeSpec] = None
     subtitles: Optional[SubtitleSpec] = None
+    transition_plan: Optional[TransitionPlan] = None
+    effects_plan: Optional[EffectsPlan] = None
+    crop_filter: Optional[str] = None
 
     @model_validator(mode="after")
     def validate_timeline_invariants(self) -> "TimelineEDL":
         if not self.segments:
             raise ValueError("TimelineEDL must contain at least one VideoSegment")
 
+        has_transitions = bool(
+            self.transition_plan
+            and self.transition_plan.enabled
+            and self.transition_plan.directives
+        )
+        has_visual_effects = bool(
+            self.effects_plan
+            and self.effects_plan.enabled
+            and self.effects_plan.directives
+        )
         has_effects = bool(
             self.color_grade
             or (self.audio_bed and self.audio_bed.ducking_enabled)
             or (self.subtitles and self.subtitles.burn_in)
+            or has_transitions
+            or has_visual_effects
+            or self.crop_filter
         )
         if has_effects:
             for seg in self.segments:
                 if seg.execution_mode == ExecutionMode.STREAM_COPY:
                     raise ValueError(
                         f"Segment {seg.segment_id} specifies STREAM_COPY, but active "
-                        f"aesthetic filters (color grade, ducking, or subtitles) require "
-                        f"FRAME_ACCURATE re-encoding."
+                        f"aesthetic filters (color grade, ducking, subtitles, transitions, "
+                        f"effects, or crop) require FRAME_ACCURATE re-encoding."
                     )
 
         for seg in self.segments:

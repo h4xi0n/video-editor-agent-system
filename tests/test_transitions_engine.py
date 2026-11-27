@@ -1,0 +1,131 @@
+"""Unit tests for opt-in beat-aware TransitionsEngine (VEAS-03)."""
+
+from pathlib import Path
+
+import pytest
+from pydantic import ValidationError
+
+from veas.creative.transitions_engine import TRANSITION_PRESETS, TransitionsEngine
+from veas.models.creative import TransitionDirective, TransitionPlan
+from veas.models.edl import VideoSegment
+
+
+def _make_segments(durations: list[float]) -> list[VideoSegment]:
+    return [
+        VideoSegment(
+            segment_id=f"seg_{i:02d}",
+            source_path=Path(f"clip_{i}.mp4"),
+            in_point_sec=0.0,
+            out_point_sec=d,
+        )
+        for i, d in enumerate(durations)
+    ]
+
+
+def test_transitions_disabled_returns_empty_plan():
+    """Opt-in gate: enabled=False returns empty directives and zero overlap."""
+    engine = TransitionsEngine()
+    segs = _make_segments([4.0, 5.0, 3.0])
+    plan = engine.plan_transitions(segs, enabled=False, beat_times=[1.0, 3.5, 8.0])
+    assert plan.enabled is False
+    assert plan.directives == []
+    assert plan.total_overlap_sec == 0.0
+    assert plan.effective_duration_sec == 12.0
+
+
+def test_transitions_single_clip_no_transitions():
+    """Single segment cannot have transitions even when enabled=True."""
+    engine = TransitionsEngine()
+    segs = _make_segments([5.0])
+    plan = engine.plan_transitions(segs, enabled=True)
+    assert plan.enabled is False
+    assert plan.directives == []
+    assert plan.effective_duration_sec == 5.0
+
+
+def test_transitions_exact_xfade_offsets_and_acrossfade():
+    """Recursive xfade offsets and acrossfade filters match exact overlap math."""
+    engine = TransitionsEngine()
+    segs = _make_segments([4.0, 5.0, 3.0])
+    plan = engine.plan_transitions(segs, enabled=True, preset="dissolve", duration_sec=0.5)
+
+    assert plan.enabled is True
+    assert len(plan.directives) == 2
+    assert plan.directives[0].offset_sec == 3.5
+    assert plan.directives[1].offset_sec == 8.0
+    assert plan.total_overlap_sec == 1.0
+    assert plan.effective_duration_sec == 11.0
+
+    xf = engine.build_xfade_filter(plan.directives[0], "v0", "v1", "vx1")
+    af = engine.build_acrossfade_filter(plan.directives[0], "a0", "a1", "ax1")
+    assert xf == "[v0][v1]xfade=transition=dissolve:duration=0.500:offset=3.500[vx1]"
+    assert af == "[a0][a1]acrossfade=d=0.500:c1=tri:c2=tri[ax1]"
+
+
+def test_transitions_beat_alignment_snaps_offset():
+    """Beat-snapping aligns cut offset to nearest beat within tolerance."""
+    engine = TransitionsEngine()
+    segs = _make_segments([4.0, 4.0])
+    plan = engine.plan_transitions(
+        segs,
+        enabled=True,
+        preset="dissolve",
+        duration_sec=0.5,
+        beat_times=[1.0, 2.0, 3.6, 5.0],
+        snap_tolerance_sec=0.25,
+    )
+    assert len(plan.directives) == 1
+    d = plan.directives[0]
+    assert d.beat_snapped is True
+    assert d.offset_sec == 3.6
+    assert 0.05 <= d.duration_sec <= 0.45 * 4.0
+
+
+def test_transitions_duration_clamped_on_short_clips():
+    """Short clips clamp transition duration <= 0.45 * min(D_i, D_{i+1})."""
+    engine = TransitionsEngine()
+    segs = _make_segments([0.6, 0.6])
+    plan = engine.plan_transitions(segs, enabled=True, duration_sec=1.0)
+    assert len(plan.directives) == 1
+    d = plan.directives[0]
+    assert d.duration_sec <= 0.45 * 0.6 + 1e-6
+    assert d.offset_sec >= 0.0
+
+
+def test_transitions_preset_registry_valid_ffmpeg_names():
+    """Every curated preset maps to valid xfade and acrossfade filters."""
+    engine = TransitionsEngine()
+    for name, preset_obj in TRANSITION_PRESETS.items():
+        d = TransitionDirective(
+            from_segment_id="seg_00",
+            to_segment_id="seg_01",
+            preset=name,
+            duration_sec=preset_obj.default_duration_sec,
+            offset_sec=2.0,
+            audio_curve=preset_obj.audio_curve,
+        )
+        xf = engine.build_xfade_filter(d, "v0", "v1", "vx1")
+        af = engine.build_acrossfade_filter(d, "a0", "a1", "ax1")
+        assert f"xfade=transition={preset_obj.xfade_name}" in xf
+        assert f"c1={preset_obj.audio_curve}:c2={preset_obj.audio_curve}" in af
+
+
+def test_transition_plan_model_frozen_and_opt_in_validator():
+    """TransitionPlan enforces frozen=True, extra='forbid', and enabled=False gate."""
+    with pytest.raises(ValidationError):
+        TransitionPlan(
+            enabled=False,
+            directives=[
+                TransitionDirective(
+                    from_segment_id="seg_00",
+                    to_segment_id="seg_01",
+                    duration_sec=0.5,
+                    offset_sec=1.0,
+                )
+            ],
+            effective_duration_sec=5.0,
+        )
+
+    plan = TransitionPlan(enabled=False, effective_duration_sec=5.0)
+    with pytest.raises(ValidationError):
+        plan.enabled = True  # type: ignore[misc]
