@@ -1,3 +1,6 @@
+# Multi-agent local context (not in VCS)
+.ai/
+
 # Python artifacts
 __pycache__/
 *.py[cod]

@@ -374,7 +374,7 @@ veas-lite duck assets/dialogue.wav assets/music.mp3 -o dist/mixed.wav
 
 ## Running Tests
 
-VEAS includes a comprehensive 58-scenario test suite covering all architectural layers:
+VEAS includes a comprehensive **249-test suite** across 24 test modules covering all architectural layers:
 
 ```powershell
 # Run full test suite with coverage
