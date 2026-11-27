@@ -1,6 +1,7 @@
 ---
 name: veas
 description: Full Video Editor Agent System (VEAS) orchestration. Autonomous 6-tier video post-production assembly line. Use slash command /veas or this skill.
+disable-model-invocation: true
 ---
 
 # /veas (alias)
@@ -29,3 +30,13 @@ Coordinator orchestrates the 6-tier post-production assembly line:
 - **Tier 4 (Aesthetic Finishing)**: Colorist (`veas-colorist`), Sound Engineer & Loudness (`veas-soundengineer`), Motion Graphics (`veas-motion`)
 - **Tier 5 (Quality Control & Render)**: The QC Quartet (`veas-qc-auditor`: AV sync skew $|\\Delta t| \\le 20\\text{ ms}$, color gamut clipping $< 0.5\\%$, EBU R128 loudness $-14\\text{ LUFS} \\pm 0.5$, container integrity), Render Executor (`veas-render-executor`)
 - **Tier 6 (Governance & Delivery)**: Master Reviewer Gate (`veas-master-reviewer`), Documenter (`veas-documenter`), Multi-Platform Publisher (`veas-publisher`)
+
+## Responsibilities
+
+- Route `/veas` invocations to `veas-coordinator` and enforce the 6-tier assembly line.
+- Ensure all handoffs use `.veas/handoffs/{TASK_ID}.md` and pass the QC Quartet before delivery.
+
+## Rules
+
+- Never execute destructive overwrites on source media files.
+- Always conclude completed orchestration runs with `DONE`.

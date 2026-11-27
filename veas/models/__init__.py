@@ -6,14 +6,22 @@ from typing import List, Optional
 
 from veas.models.creative import (
     AudioProfile,
+    ClipProfile,
     ColorGradeProfile,
     CreativeStyleProfile,
     DominantPalette,
     MotionProfile,
+    MusicStructure,
+    MusicZone,
     PacingMap,
     PacingSegment,
     ReferenceAnalysis,
     ShotBoundary,
+    SlowMotionCandidate,
+    SlowMotionPlan,
+    SpeedRampSegment,
+    StoryBeat,
+    StorylinePlan,
     SubtitleStyleProfile,
 )
 from veas.models.edl import (
@@ -99,6 +107,14 @@ __all__ = [
     "ColorGradeProfile",
     "SubtitleStyleProfile",
     "CreativeStyleProfile",
+    "SlowMotionCandidate",
+    "SpeedRampSegment",
+    "SlowMotionPlan",
+    "ClipProfile",
+    "MusicZone",
+    "MusicStructure",
+    "StoryBeat",
+    "StorylinePlan",
     # Helper
     "export_schemas",
 ]
@@ -118,6 +134,8 @@ def export_schemas(output_dir: Optional[Path] = None) -> List[Path]:
         "HandoffBrief": HandoffBrief,
         "ReferenceAnalysis": ReferenceAnalysis,
         "CreativeStyleProfile": CreativeStyleProfile,
+        "SlowMotionPlan": SlowMotionPlan,
+        "StorylinePlan": StorylinePlan,
     }
 
     generated_paths = []

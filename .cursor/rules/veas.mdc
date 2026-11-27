@@ -1,0 +1,11 @@
+---
+description: Video Editor Agent System (VEAS) 6-tier orchestration, slow-motion master, and storyline architect rules
+globs: [".veas/**", "veas/**", "skills/**"]
+alwaysApply: false
+---
+
+# VEAS Cursor Rules
+
+Follow `AGENTS.md` at the repository root as the canonical specification for VEAS.
+Specialist agent prompts are in `skills/*/SKILL.md`, including `veas-slowmo-master` and `veas-storyteller`.
+All Pydantic v2 models in `veas/models/` must remain `ConfigDict(frozen=True, extra="forbid")`.

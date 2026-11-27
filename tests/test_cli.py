@@ -100,7 +100,7 @@ def test_skills_manifest_integrity():
     assert skills_dir.exists(), f"Skills directory not found at {skills_dir}"
 
     skill_folders = [d for d in skills_dir.iterdir() if d.is_dir()]
-    assert len(skill_folders) >= 13, f"Expected at least 13 skills, found {len(skill_folders)}"
+    assert len(skill_folders) >= 15, f"Expected at least 15 skills, found {len(skill_folders)}"
 
     for folder in skill_folders:
         skill_file = folder / "SKILL.md"
@@ -121,3 +121,137 @@ def test_skills_manifest_integrity():
         assert "## Responsibilities" in content
         assert "## Rules" in content
         assert "DONE" in content
+
+
+def test_veas_help_includes_veas02_commands():
+    """VEAS-02: veas --help exposes detect-slowmo and build-storyline."""
+    runner = CliRunner()
+    result = runner.invoke(main_cli, ["--help"])
+    assert result.exit_code == 0
+    assert "detect-slowmo" in result.output
+    assert "build-storyline" in result.output
+
+
+def test_veas_detect_slowmo_cli(monkeypatch, tmp_path):
+    """VEAS-02: veas detect-slowmo --json outputs valid SlowMotionPlan JSON."""
+    from veas.models.creative import SlowMotionCandidate, SlowMotionPlan
+
+    clip = tmp_path / "action.mp4"
+    clip.write_bytes(b"")
+    mock_plan = SlowMotionPlan(
+        task_id="CLI-SLOW",
+        target_fps=24.0,
+        candidates=[
+            SlowMotionCandidate(
+                source_path=str(clip),
+                start_sec=1.0,
+                end_sec=4.0,
+                source_fps=120.0,
+                target_fps=24.0,
+                recommended_speed=0.25,
+                slowmo_score=0.9,
+                fps_headroom_score=1.0,
+                motion_burst_score=0.85,
+                stability_score=0.9,
+                use_minterpolate=False,
+                rationale="120fps burst",
+            )
+        ],
+    )
+    monkeypatch.setattr(
+        "veas.creative.slowmo_master.SlowMoMaster.build_slowmo_plan",
+        lambda self, **_kw: mock_plan,
+    )
+
+    runner = CliRunner()
+    out_file = tmp_path / "slowmo.json"
+    result = runner.invoke(
+        main_cli, ["detect-slowmo", str(clip), "--json", "-o", str(out_file)]
+    )
+    assert result.exit_code == 0
+    parsed = json.loads(result.output)
+    assert parsed["task_id"] == "CLI-SLOW"
+    assert len(parsed["candidates"]) == 1
+    assert out_file.exists()
+
+
+def test_veas_build_storyline_cli(monkeypatch, tmp_path):
+    """VEAS-02: veas build-storyline --json outputs valid StorylinePlan JSON."""
+    from veas.models.creative import MusicStructure, MusicZone, StoryBeat, StorylinePlan
+
+    clip = tmp_path / "clip.mp4"
+    clip.write_bytes(b"")
+    track = tmp_path / "track.mp3"
+    track.write_bytes(b"")
+
+    mock_plan = StorylinePlan(
+        task_id="CLI-STORY",
+        theme="cinematic",
+        music=MusicStructure(
+            source_path=str(track),
+            duration_sec=20.0,
+            bpm=128.0,
+            beat_times=[0.0, 0.5, 1.0],
+            zones=[
+                MusicZone(
+                    zone_type="drop",
+                    start_sec=10.0,
+                    end_sec=15.0,
+                    mean_energy=0.9,
+                    peak_energy=1.0,
+                )
+            ],
+            drop_timestamp_sec=12.0,
+        ),
+        beats=[
+            StoryBeat(
+                act="climax",
+                source_path=str(clip),
+                in_sec=0.0,
+                out_sec=3.0,
+                timeline_start_sec=12.0,
+                timeline_end_sec=15.0,
+                narrative_role="hero_slowmo",
+            )
+        ],
+        total_duration_sec=15.0,
+        act_summary={"climax": 1},
+    )
+    monkeypatch.setattr(
+        "veas.creative.storyline_engine.StorylineEngine.build_storyline",
+        lambda self, **_kw: mock_plan,
+    )
+
+    runner = CliRunner()
+    out_file = tmp_path / "story.json"
+    result = runner.invoke(
+        main_cli,
+        ["build-storyline", "--clips", str(clip), "--music", str(track), "--json", "-o", str(out_file)],
+    )
+    assert result.exit_code == 0
+    parsed = json.loads(result.output)
+    assert parsed["task_id"] == "CLI-STORY"
+    assert out_file.exists()
+
+
+def test_universal_agent_adapters_present():
+    """VEAS-02: Verify all universal AI agent host adapters exist and are valid."""
+    root = Path(__file__).resolve().parent.parent
+    for rel in (
+        "AGENTS.md",
+        "CLAUDE.md",
+        ".claude-plugin/plugin.json",
+        ".cursor/rules/veas.mdc",
+        ".cursor/commands/veas.md",
+        ".cursor/commands/veas-lite.md",
+        ".github/copilot-instructions.md",
+        ".windsurfrules",
+        ".clinerules",
+    ):
+        p = root / rel
+        assert p.exists(), f"Missing adapter: {p}"
+        assert p.read_text(encoding="utf-8").strip()
+
+    claude_manifest = json.loads((root / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
+    assert claude_manifest["skills"] == "./skills"
+    assert claude_manifest["version"] == "1.2.0"

@@ -1,6 +1,7 @@
 ---
 name: video-editor-agent-system
 description: Autonomous 6-Tier Multi-Agent Post-Production & Video Engineering Framework. Users should invoke /veas slash command or veas skill. Director, Ingest, Transcriber, Scene Detect, Editor, Audio Sync, Colorist, Sound Engineer, Motion, QC Quartet, Master Reviewer, Documenter, Publisher. Low token: /veas-lite.
+disable-model-invocation: true
 ---
 
 # Video Editor Agent System (VEAS)
@@ -48,3 +49,12 @@ flowchart LR
 4. Delegate every specialist step via `invoke_subagent` tool with `TypeName: self` and `Workspace: inherit`.
 5. Enforce strict Pydantic v2 Edit Decision List contracts.
 6. Reviewer is the sole merge/delivery gate (`Approved: YES | NO`).
+
+## Responsibilities
+
+- Orchestrate the 6-tier VEAS post-production assembly line from creative direction to final delivery.
+
+## Rules
+
+- Never execute manual FFmpeg commands directly in the coordinator thread.
+- Report final completion with `DONE`.

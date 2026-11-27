@@ -271,6 +271,133 @@ def analyze_reference(
         click.echo(f"  Colour mood: {color_grade.mood} | Subtitle: {subtitle_style.animation}")
 
 
+@cli.command("detect-slowmo")
+@click.argument("paths", nargs=-1, required=True, type=click.Path(exists=True))
+@click.option("--target-fps", type=float, default=24.0, show_default=True)
+@click.option("--min-confidence", type=float, default=0.5, show_default=True)
+@click.option(
+    "--audio-mode",
+    type=click.Choice(["mute_to_music", "pitch_preserve", "ambient_dip"], case_sensitive=False),
+    default="mute_to_music",
+    show_default=True,
+)
+@click.option("--json", "as_json", is_flag=True, default=False, help="Emit raw SlowMotionPlan JSON to stdout.")
+@click.option("--filtergraph", is_flag=True, default=False, help="Print FFmpeg filtergraph previews.")
+@click.option("--output", "-o", type=click.Path(), default=None, help="Optional file path to write SlowMotionPlan JSON.")
+@click.option("--task-id", "-t", default="VEAS-02", show_default=True)
+def detect_slowmo(
+    paths: tuple[str, ...],
+    target_fps: float,
+    min_confidence: float,
+    audio_mode: str,
+    as_json: bool,
+    filtergraph: bool,
+    output: str | None,
+    task_id: str,
+) -> None:
+    """Detect cinematic slow-motion candidates and build speed-ramp plans."""
+    from veas.creative.slowmo_master import SlowMoMaster, collect_video_paths
+
+    video_files = collect_video_paths([Path(p) for p in paths])
+    if not video_files:
+        raise click.ClickException("No video files found in provided paths.")
+
+    master = SlowMoMaster(target_fps=target_fps)
+    plan = master.build_slowmo_plan(
+        video_paths=video_files,
+        task_id=task_id,
+        target_fps=target_fps,
+        min_confidence=min_confidence,
+        audio_mode=audio_mode.lower(),  # type: ignore[arg-type]
+    )
+
+    if output:
+        out_path = Path(output)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(plan.model_dump_json(indent=2), encoding="utf-8")
+
+    if as_json:
+        click.echo(plan.model_dump_json(indent=2))
+        return
+
+    click.echo(
+        f"SlowMoMaster [{plan.task_id}] — {len(plan.candidates)} candidate(s) "
+        f"(target_fps={plan.target_fps:.1f})"
+    )
+    for idx, c in enumerate(plan.candidates, start=1):
+        mode = "minterpolate" if c.use_minterpolate else "native-hfr"
+        click.echo(
+            f"  {idx}. {Path(c.source_path).name} [{c.start_sec:.2f}s–{c.end_sec:.2f}s] "
+            f"score={c.slowmo_score:.2f} speed={c.recommended_speed:.2f}x ({mode})"
+        )
+        if filtergraph:
+            click.echo(f"     -vf {master.build_preview_filtergraph(c)}")
+
+
+@cli.command("build-storyline")
+@click.option(
+    "--clips",
+    required=True,
+    multiple=True,
+    type=click.Path(exists=True),
+    help="Video clip file or directory path (can be specified multiple times).",
+)
+@click.option("--music", "-m", required=True, type=click.Path(exists=True), help="Path to music track.")
+@click.option("--theme", default="cinematic", show_default=True, help="Narrative theme.")
+@click.option("--target-duration", type=float, default=None, help="Optional target duration in seconds.")
+@click.option("--json", "as_json", is_flag=True, default=False, help="Emit raw StorylinePlan JSON to stdout.")
+@click.option("--output", "-o", type=click.Path(), default=None, help="Optional file path to write StorylinePlan JSON.")
+@click.option("--edl-out", type=click.Path(), default=None, help="Optional file path to write compiled TimelineEDL JSON.")
+@click.option("--task-id", "-t", default="VEAS-02", show_default=True)
+def build_storyline(
+    clips: tuple[str, ...],
+    music: str,
+    theme: str,
+    target_duration: float | None,
+    as_json: bool,
+    output: str | None,
+    edl_out: str | None,
+    task_id: str,
+) -> None:
+    """Build a 5-act narrative storyline synchronized to music drops and clip profiles."""
+    from veas.creative.storyline_engine import StorylineEngine
+
+    engine = StorylineEngine()
+    plan = engine.build_storyline(
+        video_paths=[Path(c) for c in clips],
+        music_path=Path(music),
+        theme=theme,
+        task_id=task_id,
+        target_duration_sec=target_duration,
+    )
+
+    if output:
+        out_path = Path(output)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(plan.model_dump_json(indent=2), encoding="utf-8")
+
+    if edl_out:
+        edl = engine.to_edl(plan, task_id=task_id)
+        edl_path = Path(edl_out)
+        edl_path.parent.mkdir(parents=True, exist_ok=True)
+        edl_path.write_text(edl.model_dump_json(indent=2), encoding="utf-8")
+
+    if as_json:
+        click.echo(plan.model_dump_json(indent=2))
+        return
+
+    click.echo(
+        f"StorylinePlan [{plan.task_id}] theme='{plan.theme}' "
+        f"duration={plan.total_duration_sec:.2f}s bpm={plan.music.bpm:.1f} "
+        f"drop={plan.music.drop_timestamp_sec:.2f}s"
+    )
+    for beat in plan.beats:
+        click.echo(
+            f"  [{beat.act}] {beat.timeline_start_sec:.2f}s–{beat.timeline_end_sec:.2f}s "
+            f"<- {Path(beat.source_path).name} ({beat.narrative_role}, {beat.speed_factor:.2f}x)"
+        )
+
+
 def main():
     cli()
 

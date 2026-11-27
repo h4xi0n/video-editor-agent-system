@@ -66,3 +66,5 @@ class HandoffBrief(BaseModel):
     analyze_reference: bool = False
     creative_grade: bool = False
     reference_video_path: Optional[str] = None
+    slow_motion: bool = False
+    storyline_build: bool = False

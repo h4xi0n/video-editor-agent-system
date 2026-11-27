@@ -320,3 +320,188 @@ class CreativeStyleProfile(BaseModel):
     director_notes: str = Field(
         description="Human-readable cinematographic notes derived for the Director agent"
     )
+
+
+# ---------------------------------------------------------------------------
+# VEAS-02: Slow-Motion Master & Speed-Ramping
+# ---------------------------------------------------------------------------
+
+
+class SlowMotionCandidate(BaseModel):
+    """A scored video sub-segment suitable for cinematic slow-motion."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    source_path: str = Field(min_length=1, description="Path to the source video file")
+    start_sec: float = Field(..., ge=0.0)
+    end_sec: float = Field(..., gt=0.0)
+    source_fps: float = Field(..., gt=0.0)
+    target_fps: float = Field(default=24.0, gt=0.0)
+    recommended_speed: float = Field(..., ge=0.25, le=1.0)
+    slowmo_score: float = Field(..., ge=0.0, le=1.0)
+    fps_headroom_score: float = Field(..., ge=0.0, le=1.0)
+    motion_burst_score: float = Field(..., ge=0.0, le=1.0)
+    stability_score: float = Field(..., ge=0.0, le=1.0)
+    use_minterpolate: bool = Field(
+        description="True when source_fps is insufficient for native HFR slow-down"
+    )
+    audio_mode: Literal["mute_to_music", "pitch_preserve", "ambient_dip"] = "mute_to_music"
+    rationale: str = Field(description="Human-readable explanation of why segment scored high")
+
+    @model_validator(mode="after")
+    def validate_bounds(self) -> SlowMotionCandidate:
+        if self.end_sec <= self.start_sec:
+            raise ValueError(
+                f"end_sec ({self.end_sec}) must be strictly greater than start_sec ({self.start_sec})"
+            )
+        return self
+
+
+class SpeedRampSegment(BaseModel):
+    """A contiguous sub-segment of a speed-ramp transition (lead-in, core hold, or ramp-out)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    phase: Literal["ramp_in", "slowmo_hold", "ramp_out", "constant"]
+    source_path: str = Field(min_length=1)
+    start_sec: float = Field(..., ge=0.0)
+    end_sec: float = Field(..., gt=0.0)
+    speed_factor: float = Field(..., ge=0.25, le=4.0)
+    use_minterpolate: bool = False
+    audio_mode: Literal["mute_to_music", "pitch_preserve", "ambient_dip"] = "mute_to_music"
+
+    @property
+    def source_duration_sec(self) -> float:
+        """Source clip duration covered by this ramp segment."""
+        return self.end_sec - self.start_sec
+
+    @property
+    def output_duration_sec(self) -> float:
+        """Output timeline duration after applying speed_factor."""
+        return (self.end_sec - self.start_sec) / self.speed_factor
+
+    @model_validator(mode="after")
+    def validate_bounds(self) -> SpeedRampSegment:
+        if self.end_sec <= self.start_sec:
+            raise ValueError(
+                f"end_sec ({self.end_sec}) must be strictly greater than start_sec ({self.start_sec})"
+            )
+        return self
+
+
+class SlowMotionPlan(BaseModel):
+    """Complete slow-motion detection and speed-ramp plan across one or more clips."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    task_id: str = Field(default="VEAS-02", min_length=1)
+    target_fps: float = Field(default=24.0, gt=0.0)
+    candidates: List[SlowMotionCandidate] = Field(default_factory=list)
+    ramp_segments: List[SpeedRampSegment] = Field(default_factory=list)
+
+
+# ---------------------------------------------------------------------------
+# VEAS-02: Storyline Engine & Music Structure
+# ---------------------------------------------------------------------------
+
+
+class ClipProfile(BaseModel):
+    """Normalized visual, motion, audio, and narrative profile for a single raw video clip."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    source_path: str = Field(min_length=1)
+    duration_sec: float = Field(..., gt=0.0)
+    fps: float = Field(..., gt=0.0)
+    width: int = Field(..., gt=0)
+    height: int = Field(..., gt=0)
+    motion: MotionProfile
+    palette: DominantPalette
+    stability_score: float = Field(..., ge=0.0, le=1.0)
+    has_speech: bool = False
+    shot_role: Literal["establishing", "action", "detail", "atmospheric"]
+    slowmo_candidates: List[SlowMotionCandidate] = Field(default_factory=list)
+
+
+class MusicZone(BaseModel):
+    """A structural energy zone within the music track."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    zone_type: Literal["intro", "buildup", "drop", "breakdown", "outro"]
+    start_sec: float = Field(..., ge=0.0)
+    end_sec: float = Field(..., gt=0.0)
+    mean_energy: float = Field(..., ge=0.0, le=1.0)
+    peak_energy: float = Field(..., ge=0.0, le=1.0)
+
+    @model_validator(mode="after")
+    def validate_bounds(self) -> MusicZone:
+        if self.end_sec <= self.start_sec:
+            raise ValueError(
+                f"end_sec ({self.end_sec}) must be strictly greater than start_sec ({self.start_sec})"
+            )
+        return self
+
+
+class MusicStructure(BaseModel):
+    """Structural and rhythmic breakdown of a music track for storyline alignment."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    source_path: str = Field(min_length=1)
+    duration_sec: float = Field(..., gt=0.0)
+    bpm: float = Field(..., gt=0.0, le=400.0)
+    beat_times: List[float] = Field(default_factory=list)
+    energy_envelope: List[float] = Field(default_factory=list)
+    zones: List[MusicZone] = Field(..., min_length=1)
+    drop_timestamp_sec: float = Field(..., ge=0.0)
+
+    @field_validator("beat_times")
+    @classmethod
+    def validate_beat_times_sorted(cls, v: List[float]) -> List[float]:
+        if v != sorted(v):
+            raise ValueError("beat_times must be sorted in monotonically non-decreasing order")
+        return v
+
+
+class StoryBeat(BaseModel):
+    """A single clip assignment within a 5-act narrative storyline."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    act: Literal["hook", "setup", "rising_action", "climax", "resolution"]
+    source_path: str = Field(min_length=1)
+    in_sec: float = Field(..., ge=0.0)
+    out_sec: float = Field(..., gt=0.0)
+    timeline_start_sec: float = Field(..., ge=0.0)
+    timeline_end_sec: float = Field(..., gt=0.0)
+    speed_factor: float = Field(default=1.0, ge=0.25, le=4.0)
+    use_minterpolate: bool = False
+    beat_aligned: bool = True
+    narrative_role: str = Field(
+        description="e.g. 'visual_hook', 'establishing_wide', 'hero_slowmo'"
+    )
+
+    @model_validator(mode="after")
+    def validate_timings(self) -> StoryBeat:
+        if self.out_sec <= self.in_sec:
+            raise ValueError("out_sec must be strictly greater than in_sec")
+        if self.timeline_end_sec <= self.timeline_start_sec:
+            raise ValueError("timeline_end_sec must be strictly greater than timeline_start_sec")
+        return self
+
+
+class StorylinePlan(BaseModel):
+    """Complete 5-act narrative storyline synchronized to music structure."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    task_id: str = Field(default="VEAS-02", min_length=1)
+    theme: str = "cinematic"
+    music: MusicStructure
+    beats: List[StoryBeat] = Field(..., min_length=1)
+    total_duration_sec: float = Field(..., gt=0.0)
+    act_summary: dict[str, int] = Field(
+        default_factory=dict,
+        description="Count of StoryBeat entries per act",
+    )

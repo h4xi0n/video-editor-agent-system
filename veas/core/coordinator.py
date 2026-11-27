@@ -43,6 +43,10 @@ def evaluate_routing_predicates(handoff: HandoffBrief) -> str:
 
         If no specialized flag is enabled, falls back to `handoff.target_agent`.
     """
+    if handoff.slow_motion:
+        return "veas-slowmo-master"
+    if handoff.storyline_build:
+        return "veas-storyteller"
     if handoff.analyze_reference:
         return "veas-ingest"
     if handoff.audio_sync:
@@ -150,6 +154,8 @@ class CoordinatorStateMachine:
             analyze_reference=self.handoff.analyze_reference,
             creative_grade=self.handoff.creative_grade,
             reference_video_path=self.handoff.reference_video_path,
+            slow_motion=self.handoff.slow_motion,
+            storyline_build=self.handoff.storyline_build,
         )
         self.save()
         return next_tier

@@ -3,6 +3,7 @@
 from pathlib import Path
 
 from veas.engine.filtergraph import (
+    build_atempo_chain,
     compile_timeline_filtergraph,
     compile_vertical_reframe,
 )
@@ -183,3 +184,55 @@ def test_filtergraph_script_offload(tmp_path):
     assert script_path.exists()
     assert "-filter_complex_script" in cmd
     assert str(script_path) in cmd
+
+
+def test_build_atempo_chain_bounds():
+    """VEAS-02: atempo stages are chained within FFmpeg [0.5, 2.0] limits."""
+    assert build_atempo_chain(1.0) == ""
+    assert build_atempo_chain(0.5) == "atempo=0.50"
+    assert build_atempo_chain(0.25) == "atempo=0.50,atempo=0.50"
+    assert build_atempo_chain(4.0) == "atempo=2.00,atempo=2.00"
+
+    chain_04 = build_atempo_chain(0.4)
+    stages = [float(p.split("=")[1]) for p in chain_04.split(",")]
+    assert all(0.5 <= s <= 2.0 for s in stages)
+    prod = 1.0
+    for s in stages:
+        prod *= s
+    assert abs(prod - 0.4) < 1e-2
+
+
+def test_compile_slowmo_minterpolate_and_audio_modes(tmp_path):
+    """VEAS-02: minterpolate, chained atempo, and mute/ambient_dip audio modes compile cleanly."""
+    edl = TimelineEDL(
+        task_id="SLOWMO-FG",
+        target_fps=24.0,
+        segments=[
+            VideoSegment(
+                segment_id="seg_minterp",
+                source_path=Path("clip30.mp4"),
+                in_point_sec=1.0,
+                out_point_sec=4.0,
+                speed_factor=0.25,
+                execution_mode=ExecutionMode.FRAME_ACCURATE,
+                slowmo_interpolation="minterpolate",
+                audio_mode="keep",
+            ),
+            VideoSegment(
+                segment_id="seg_mute",
+                source_path=Path("clip120.mp4"),
+                in_point_sec=2.0,
+                out_point_sec=5.0,
+                speed_factor=0.5,
+                execution_mode=ExecutionMode.FRAME_ACCURATE,
+                slowmo_interpolation="none",
+                audio_mode="mute",
+            ),
+        ],
+    )
+    cmd, _ = compile_timeline_filtergraph(edl, tmp_path)
+    cmd_str = " ".join(cmd)
+    assert "minterpolate=fps=24.0:mi_mode=mci" in cmd_str
+    assert "setpts=4.0000*(PTS-STARTPTS)" in cmd_str
+    assert "atempo=0.50,atempo=0.50" in cmd_str
+    assert "afade=t=out:d=0.15,volume=0" in cmd_str

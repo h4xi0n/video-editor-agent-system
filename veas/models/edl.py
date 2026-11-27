@@ -2,7 +2,7 @@
 
 from enum import Enum
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -25,6 +25,8 @@ class VideoSegment(BaseModel):
     out_point_sec: float
     speed_factor: float = Field(default=1.0, ge=0.25, le=4.0)
     execution_mode: ExecutionMode = ExecutionMode.FRAME_ACCURATE
+    slowmo_interpolation: Literal["none", "minterpolate"] = "none"
+    audio_mode: Literal["keep", "mute", "ambient_dip"] = "keep"
 
     @model_validator(mode="after")
     def validate_segment_boundaries(self) -> "VideoSegment":
@@ -119,4 +121,15 @@ class TimelineEDL(BaseModel):
                         f"aesthetic filters (color grade, ducking, or subtitles) require "
                         f"FRAME_ACCURATE re-encoding."
                     )
+
+        for seg in self.segments:
+            if seg.execution_mode == ExecutionMode.STREAM_COPY and (
+                seg.speed_factor != 1.0
+                or seg.slowmo_interpolation != "none"
+                or seg.audio_mode != "keep"
+            ):
+                raise ValueError(
+                    f"Segment {seg.segment_id} specifies STREAM_COPY, but speed_factor, "
+                    f"minterpolate, or audio_mode requires FRAME_ACCURATE re-encoding."
+                )
         return self

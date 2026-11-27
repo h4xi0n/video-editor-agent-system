@@ -9,12 +9,16 @@ from veas.creative.creative_director_ext import (
 )
 from veas.creative.pacing_engine import PacingEngine
 from veas.creative.reference_analyzer import ReferenceAnalyzer
+from veas.creative.slowmo_master import SlowMoMaster
+from veas.creative.storyline_engine import StorylineEngine
 from veas.creative.style_transfer import StyleTransfer
 
 __all__ = [
     "ReferenceAnalyzer",
     "PacingEngine",
     "StyleTransfer",
+    "SlowMoMaster",
+    "StorylineEngine",
     "SHOT_TYPE_SEQUENCES",
     "EMOTIONAL_ARC_PROMPTS",
     "CINEMATOGRAPHIC_PRINCIPLES",

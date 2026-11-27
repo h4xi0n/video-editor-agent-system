@@ -173,3 +173,32 @@ def test_coordinator_crash_recovery(tmp_path):
     assert recovered_machine.handoff.task_id == "CRASH-01"
     assert recovered_machine.handoff.tier == "tier2"
     assert recovered_machine.handoff.target_agent == "veas-ingest"
+
+
+def test_route_veas02_slow_motion_and_storyline(tmp_path):
+    """VEAS-02: Zero-token routing for slow_motion and storyline_build + transition forwarding."""
+    slow_brief = HandoffBrief(
+        task_id="SLOW-ROUTE",
+        target_agent="veas-coordinator",
+        goal="Detect slow motion",
+        deliverable="SlowMotionPlan",
+        slow_motion=True,
+    )
+    assert evaluate_routing_predicates(slow_brief) == "veas-slowmo-master"
+
+    story_brief = HandoffBrief(
+        task_id="STORY-ROUTE",
+        target_agent="veas-coordinator",
+        goal="Build storyline",
+        deliverable="StorylinePlan",
+        storyline_build=True,
+    )
+    assert evaluate_routing_predicates(story_brief) == "veas-storyteller"
+
+    machine = CoordinatorStateMachine(task_id="FWD-02", workspace_root=tmp_path)
+    machine.handoff = machine.handoff.model_copy(
+        update={"slow_motion": True, "storyline_build": True}
+    )
+    machine.transition_next_tier("veas-storyteller")
+    assert machine.handoff.slow_motion is True
+    assert machine.handoff.storyline_build is True

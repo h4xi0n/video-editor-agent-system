@@ -88,12 +88,14 @@ VEAS decouples **creative intent** (narrative pacing, tone, and editorial direct
 |:---|:---|:---|
 | **Tier 0** | `veas-coordinator` | Evaluates zero-token routing predicates (`AUDIO_SYNC`, `COLOR_GRADE`, `LITE_MODE`) and dispatches specialists. |
 | **Tier 1** | `veas-director` | Defines narrative arc, pacing directives, emotional tone, and scene boundaries. |
+| **Tier 1** | `veas-storyteller` | Synthesizes 5-act narrative storylines (`Hook -> Setup -> Rising Action -> Climax -> Resolution`) from raw clips and music tracks (`StorylineEngine`). |
 | **Tier 1** | `veas-script` | Matches script blocks against spoken takes, selects best takes, and identifies outtakes. |
 | **Tier 2** | `veas-ingest` | Runs `ffprobe` stream discovery and generates immutable `MediaProbeManifest` JSON files. |
 | **Tier 2** | `veas-transcriber` | Transcribes speech locally via `faster-whisper`, generating word-level timestamped transcripts. |
 | **Tier 2** | `veas-scenedetect` | Identifies visual scene cuts and exports keyframes via content-aware shot detection. |
 | **Tier 3** | `veas-audiosync` | Solves acoustic delay $\Delta t$ between scratch audio and studio mics via FFT cross-correlation. |
 | **Tier 3** | `veas-editor` | Generates declarative Pydantic v2 `TimelineEDL` models, cutting dead air and assembling tracks. |
+| **Tier 3** | `veas-slowmo-master` | Detects cinematic slow-motion candidates, builds speed-ramp segments, and selects native HFR `setpts` vs. `minterpolate` optical flow (`SlowMoMaster`). |
 | **Tier 4** | `veas-colorist` | Injects 3D LUTs, parametric tone curves, and ensures Rec.709 broadcast legal gamut. |
 | **Tier 4** | `veas-soundengineer`| Balances audio dialogue, applies sidechain ducking (-14 dB), and masters to EBU R128 (-14 LUFS). |
 | **Tier 4** | `veas-motion` | Generates word-highlighted ASS subtitles and graphic overlays. |
@@ -136,6 +138,10 @@ VEAS decouples **creative intent** (narrative pacing, tone, and editorial direct
 git clone https://github.com/h4xi0n/video-editor-agent-system.git
 cd video-editor-agent-system
 .\install.ps1
+
+# Install for a specific AI agent target or external workspace:
+.\install.ps1 -Target claude
+.\install.ps1 -Target cursor -Workspace "C:\path\to\project" -Force
 ```
 
 ### Linux / macOS (Bash)
@@ -144,6 +150,10 @@ git clone https://github.com/h4xi0n/video-editor-agent-system.git
 cd video-editor-agent-system
 chmod +x install.sh
 ./install.sh
+
+# Install for a specific AI agent target or external workspace:
+./install.sh --target codex
+./install.sh --target cursor --workspace /path/to/project --force
 ```
 
 ### Creative Intelligence Extras
@@ -155,6 +165,24 @@ pip install -e ".[creative]"
 
 ---
 
+## Universal AI Agent System Compatibility
+
+VEAS ships native adapter manifests, rules, and skill links so any major agentic IDE or CLI can orchestrate its 6-tier post-production pipeline:
+
+| AI Agent System | Adapter Files & Locations | Installer Target (`-Target` / `--target`) |
+|:---|:---|:---|
+| **Antigravity** | `plugin.json`, `skills/`, `rules/` (linked to `~/.gemini/config/plugins/video-editor-agent-system`) | `antigravity` |
+| **Claude Code** | `CLAUDE.md` + `.claude-plugin/plugin.json` + `~/.claude/skills/` | `claude` |
+| **Cursor** | `.cursor/rules/veas.mdc` + `.cursor/commands/` (`veas.md`, `veas-lite.md`) + `~/.cursor/skills/` | `cursor` |
+| **OpenAI Codex CLI** | `AGENTS.md` + `skills/` (linked to `~/.codex/skills/`) | `codex` |
+| **Windsurf** | `.windsurfrules` (copied into `-Workspace` / `--workspace`) | `windsurf` |
+| **Cline** | `.clinerules` (copied into `-Workspace` / `--workspace`) | `all` (via `-Workspace` / `--workspace`) |
+| **GitHub Copilot** | `.github/copilot-instructions.md` (copied into `-Workspace` / `--workspace`) | `copilot` |
+
+Use `-Target all` (default) to configure all supported targets, and pass `-Workspace <path>` (`--workspace <path>`) with optional `-Force` (`--force`) to copy workspace-level adapters (`AGENTS.md`, `CLAUDE.md`, `.windsurfrules`, `.clinerules`, `.github/copilot-instructions.md`, `.cursor/rules/veas.mdc`) into an external project.
+
+---
+
 ## Creative Intelligence Layer (`veas/creative/`)
 
 VEAS includes a modular **Creative Intelligence Layer** for reference-driven filmmaking. Supplying a reference clip allows VEAS to extract its visual rhythm, acoustic cadence, color language, and motion grammar, and translate them into deterministic Pydantic v2 profiles (`veas/models/creative.py`):
@@ -163,6 +191,8 @@ VEAS includes a modular **Creative Intelligence Layer** for reference-driven fil
 - **`PacingEngine`** (`veas/creative/pacing_engine.py`): Generates a beat-aligned `PacingMap` with `PacingSegment` cut points and normalized energy levels from a `ReferenceAnalysis`.
 - **`StyleTransfer`** (`veas/creative/style_transfer.py`): Derives a `ColorGradeProfile` (matching one of 8 cinematic mood profiles) and a `SubtitleStyleProfile` (`word-reveal`, `fade`, `kinetic-bounce`, `typewriter`, or `none`) from reference palette, audio, and motion characteristics.
 - **`creative_director_ext`** (`veas/creative/creative_director_ext.py`): Provides `SHOT_TYPE_SEQUENCES`, `EMOTIONAL_ARC_PROMPTS`, `CINEMATOGRAPHIC_PRINCIPLES`, `build_director_prompt()`, and `build_shot_rhythm_instruction()` for director prompt enrichment.
+- **Slow-Motion Master (`veas-slowmo-master` / `SlowMoMaster`)** (`veas/creative/slowmo_master.py`): Automatically detects cinematic slow-motion candidates using FPS headroom, motion-burst, and stability scoring; decomposes candidates into 3-phase speed-ramps (`ramp_in`, `slowmo_hold`, `ramp_out`) or `constant` holds; selects native HFR `setpts` vs. `minterpolate` optical flow (`use_minterpolate = (source_fps * rec_speed) < (eff_target_fps * 0.8)`); and supports `mute_to_music`, `pitch_preserve`, and `ambient_dip` audio modes.
+- **Storyline Architect (`veas-storyteller` / `StorylineEngine`)** (`veas/creative/storyline_engine.py`): Profiles raw video clips (motion, CIELAB dominant palette, stability, and `shot_role`: `establishing`, `action`, `detail`, `atmospheric`) and analyzes music tracks (BPM, beat grid, energy envelope, drop timestamp) to synthesize a 5-act narrative storyline (`Hook -> Setup -> Rising Action -> Climax -> Resolution`) exportable as a `StorylinePlan` and `TimelineEDL`.
 
 ### 8 Cinematic Mood Profiles
 
@@ -196,13 +226,37 @@ veas analyze-reference assets/reference.mp4 --output json --style-profile --task
 #   --style-profile            Also derive and emit CreativeStyleProfile (color grade + subtitle style)
 #   --task-id, -t TEXT         Task ID used to scope output files in .veas/context/creative/ (default: VEAS-01)
 
-# 4. Assemble complete video project with natural language prompt
+# 4. Detect cinematic slow-motion candidates & build speed-ramp plans
+veas detect-slowmo assets/raw_clips/ --target-fps 24.0 --min-confidence 0.5 --audio-mode mute_to_music --filtergraph --output .veas/context/creative/slowmo.json
+# Options:
+#   --target-fps FLOAT                                   Target timeline FPS (default: 24.0)
+#   --min-confidence FLOAT                               Minimum slow-motion candidate score (default: 0.5)
+#   --audio-mode [mute_to_music|pitch_preserve|ambient_dip]
+#                                                        Audio handling during slow-motion segments (default: mute_to_music)
+#   --json                                               Emit raw SlowMotionPlan JSON to stdout
+#   --filtergraph                                        Print FFmpeg filtergraph previews
+#   --output, -o PATH                                    Optional file path to write SlowMotionPlan JSON
+#   --task-id, -t TEXT                                   Task ID (default: VEAS-02)
+
+# 5. Build a 5-act narrative storyline from raw clips and a music track
+veas build-storyline --clips assets/raw_clips/ --music assets/soundtrack.mp3 --theme cinematic --output .veas/context/creative/storyline.json --edl-out .veas/context/edls/storyline.edl.json
+# Options:
+#   --clips PATH                 Video clip file or directory path (required, repeatable)
+#   --music, -m PATH             Path to music track (required)
+#   --theme TEXT                 Narrative theme (default: cinematic)
+#   --target-duration FLOAT      Optional target duration in seconds
+#   --json                       Emit raw StorylinePlan JSON to stdout
+#   --output, -o PATH            Optional file path to write StorylinePlan JSON
+#   --edl-out PATH               Optional file path to write compiled TimelineEDL JSON
+#   --task-id, -t TEXT           Task ID (default: VEAS-02)
+
+# 6. Assemble complete video project with natural language prompt
 veas assemble "Create a tutorial cut: remove dead air, sync studio mic, apply filmic grade, export 16:9 and 9:16"
 
-# 5. Run standalone Quality Control Quartet audit
+# 7. Run standalone Quality Control Quartet audit
 veas qc dist/master.mp4
 
-# 6. Check workspace workflow status
+# 8. Check workspace workflow status
 veas status
 ```
 

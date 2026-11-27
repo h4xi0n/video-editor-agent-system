@@ -1,6 +1,7 @@
 ---
 name: veas-lite
 description: Token-efficient VEAS entry point for rapid single-turn video operations (instant lossless cuts, audio sync, subtitle burn-in, audio ducking).
+disable-model-invocation: true
 ---
 
 # VEAS Lite Specialist Agent (veas-lite)

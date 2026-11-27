@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added — VEAS-02: Slow-Motion Master, Storyline Architect & Universal Agent Compatibility
+- **Slow-Motion Master (`veas/creative/slowmo_master.py`, `skills/veas-slowmo-master/`)**:
+  - Added `SlowMoMaster` and `collect_video_paths()` for automated slow-motion candidate detection, FPS-headroom/motion-burst/stability scoring, 3-phase speed-ramp decomposition (`ramp_in`, `slowmo_hold`, `ramp_out`, or `constant`), native HFR `setpts` vs. `minterpolate` optical flow selection, and audio modes (`mute_to_music`, `pitch_preserve`, `ambient_dip`).
+  - Added `veas detect-slowmo` CLI command supporting `--target-fps`, `--min-confidence`, `--audio-mode`, `--json`, `--filtergraph`, `--output`, and `--task-id`.
+- **Storyline Architect (`veas/creative/storyline_engine.py`, `skills/veas-storyteller/`)**:
+  - Added `StorylineEngine` to profile raw clips (`establishing`, `action`, `detail`, `atmospheric`), analyze music BPM/beat grids/drops, and synthesize 5-act narrative storylines (`Hook -> Setup -> Rising Action -> Climax -> Resolution`) exportable to `TimelineEDL`.
+  - Added `veas build-storyline` CLI command supporting `--clips`, `--music`, `--theme`, `--target-duration`, `--json`, `--output`, `--edl-out`, and `--task-id`.
+- **Domain Models (`veas/models/creative.py`)**: Added `SlowMotionCandidate`, `SpeedRampSegment`, `SlowMotionPlan`, `ClipProfile`, `MusicZone`, `MusicStructure`, `StoryBeat`, and `StorylinePlan`.
+- **Universal AI Agent Compatibility & Installers (`install.ps1`, `install.sh`)**:
+  - Added cross-agent adapters: `CLAUDE.md`, `.claude-plugin/plugin.json`, `.cursor/rules/veas.mdc`, `.cursor/commands/` (`veas.md`, `veas-lite.md`), `AGENTS.md`, `.windsurfrules`, `.clinerules`, and `.github/copilot-instructions.md`.
+  - Updated `install.ps1` and `install.sh` with `-Target`/`--target` (`all`, `antigravity`, `claude`, `cursor`, `codex`, `windsurf`, `copilot`), `-Workspace`/`--workspace`, and `-Force`/`--force`.
+- **Verification**: Full test suite (`pytest tests/ -v`) passed `183 passed` (including `5/5` in `tests/test_slowmo_master.py` and `3/3` in `tests/test_storyline_engine.py`) and `ruff check veas tests` passed. (Targeted `--cov` run currently blocked by `numpy` `ImportError` in `tests/conftest.py` under `pytest-cov`.)
+
 ### Added — CREA-01: Creative Intelligence Enhancement
 - **Creative Intelligence Package (`veas/creative/`)**:
   - `ReferenceAnalyzer` (`veas/creative/reference_analyzer.py`): Extracts shot boundaries, k-means dominant palettes (hex + CIELAB), `librosa` audio fingerprints (BPM, beat onsets, spectral centroid, ZCR, energy envelope, tempo stability), and FFmpeg `mestimate` motion profiles.
