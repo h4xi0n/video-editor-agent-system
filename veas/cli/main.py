@@ -589,6 +589,289 @@ def analyze_crop(
         click.echo(f"  filter: {result.ffmpeg_filter}")
 
 
+@cli.command("plan-photos")
+@click.argument("photo_paths", nargs=-1, required=False, type=click.Path(exists=False))
+@click.option("--enabled/--disabled", default=None, help="Opt-in gate (auto-enabled when photo paths are passed).")
+@click.option(
+    "--motion",
+    type=click.Choice(["zoom_in", "zoom_out", "pan_left", "pan_right", "static_clean"], case_sensitive=False),
+    default="zoom_in",
+    show_default=True,
+    help="Ken Burns / motion preset.",
+)
+@click.option(
+    "--framing",
+    type=click.Choice(["blur_pillarbox", "crop_fill"], case_sensitive=False),
+    default="blur_pillarbox",
+    show_default=True,
+    help="Aspect-ratio framing mode.",
+)
+@click.option("--duration", type=float, default=4.0, show_default=True, help="Default duration per photo in seconds.")
+@click.option("--beats", type=click.Path(exists=True), default=None, help="Optional JSON file with beat timestamps.")
+@click.option("--bpm", type=float, default=None, help="Optional BPM for beat-aligned durations.")
+@click.option("--width", type=int, default=1920, show_default=True, help="Target video width (even).")
+@click.option("--height", type=int, default=1080, show_default=True, help="Target video height (even).")
+@click.option("--fps", type=float, default=30.0, show_default=True, help="Target frame rate.")
+@click.option("--json", "as_json", is_flag=True, default=False, help="Emit raw PhotoPlan JSON to stdout.")
+@click.option("--output", "-o", type=click.Path(), default=None, help="Optional file path to write PhotoPlan JSON.")
+@click.option("--task-id", "-t", default="VEAS-04", show_default=True)
+def plan_photos(
+    photo_paths: tuple[str, ...],
+    enabled: bool | None,
+    motion: str,
+    framing: str,
+    duration: float,
+    beats: str | None,
+    bpm: float | None,
+    width: int,
+    height: int,
+    fps: float,
+    as_json: bool,
+    output: str | None,
+    task_id: str,
+) -> None:
+    """Plan opt-in still-photo animation and aspect-ratio framing segments."""
+    from veas.creative.photo_engine import PhotoToVideoEngine
+
+    resolved_enabled = bool(photo_paths) if enabled is None else enabled
+    beat_times: list[float] | None = None
+    if beats:
+        beat_data = json.loads(Path(beats).read_text(encoding="utf-8"))
+        if isinstance(beat_data, dict):
+            beat_times = [float(x) for x in beat_data.get("beat_times", [])]
+        elif isinstance(beat_data, list):
+            beat_times = [float(x) for x in beat_data]
+
+    engine = PhotoToVideoEngine()
+    plan = engine.plan_photos(
+        [Path(p) for p in photo_paths],
+        enabled=resolved_enabled,
+        motion_preset=motion.lower(),  # type: ignore[arg-type]
+        framing_mode=framing.lower(),  # type: ignore[arg-type]
+        default_duration_sec=duration,
+        beat_times=beat_times,
+        bpm=bpm,
+        target_width=width,
+        target_height=height,
+        target_fps=fps,
+        task_id=task_id,
+    )
+
+    if output:
+        out_path = Path(output)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(plan.model_dump_json(indent=2), encoding="utf-8")
+
+    if as_json:
+        click.echo(plan.model_dump_json(indent=2))
+        return
+
+    click.echo(
+        f"PhotoPlan [{plan.task_id}] enabled={plan.enabled} "
+        f"directives={len(plan.directives)} total_duration={plan.total_duration_sec:.2f}s"
+    )
+    for d in plan.directives:
+        click.echo(
+            f"  {d.segment_id}: {Path(d.source_path).name} | {d.motion_preset} | "
+            f"{d.framing_mode} | dur={d.duration_sec:.2f}s beat_snapped={d.beat_snapped}"
+        )
+
+
+@cli.command("plan-overlays")
+@click.option("--enabled/--disabled", default=None, help="Opt-in gate (auto-enabled if any overlay is passed).")
+@click.option("--pip", multiple=True, type=click.Path(), help="Picture-in-Picture overlay media path.")
+@click.option("--watermark", "--logo", "watermarks", multiple=True, type=click.Path(), help="Watermark/logo image path.")
+@click.option("--lower-third", multiple=True, type=str, help="Lower-third text caption.")
+@click.option("--blend-fx", multiple=True, type=click.Path(), help="Blend-mode texture/light-leak media path.")
+@click.option(
+    "--position",
+    type=click.Choice(["top_left", "top_right", "bottom_left", "bottom_right", "center"], case_sensitive=False),
+    default="bottom_right",
+    show_default=True,
+)
+@click.option("--opacity", type=float, default=1.0, show_default=True)
+@click.option(
+    "--blend-mode",
+    type=click.Choice(["screen", "overlay", "lighten", "add", "multiply"], case_sensitive=False),
+    default="screen",
+    show_default=True,
+)
+@click.option("--start", type=float, default=0.0, show_default=True)
+@click.option("--end", type=float, default=None)
+@click.option("--json", "as_json", is_flag=True, default=False, help="Emit raw OverlayPlan JSON to stdout.")
+@click.option("--output", "-o", type=click.Path(), default=None, help="Optional file path to write OverlayPlan JSON.")
+@click.option("--task-id", "-t", default="VEAS-04", show_default=True)
+def plan_overlays(
+    enabled: bool | None,
+    pip: tuple[str, ...],
+    watermarks: tuple[str, ...],
+    lower_third: tuple[str, ...],
+    blend_fx: tuple[str, ...],
+    position: str,
+    opacity: float,
+    blend_mode: str,
+    start: float,
+    end: float | None,
+    as_json: bool,
+    output: str | None,
+    task_id: str,
+) -> None:
+    """Plan opt-in PiP, watermark, timed lower-third, and blend-mode overlays."""
+    from veas.creative.overlay_engine import OverlayEngine
+    from veas.models.creative import OverlayDirective
+
+    directives: list[OverlayDirective] = []
+    for idx, p in enumerate(blend_fx):
+        directives.append(
+            OverlayDirective(
+                overlay_id=f"fx_{idx:02d}",
+                overlay_type="blend_fx",
+                source_path=p,
+                blend_mode=blend_mode.lower(),  # type: ignore[arg-type]
+                opacity=opacity,
+                start_sec=start,
+                end_sec=end,
+            )
+        )
+    for idx, p in enumerate(pip):
+        directives.append(
+            OverlayDirective(
+                overlay_id=f"pip_{idx:02d}",
+                overlay_type="pip",
+                source_path=p,
+                position=position.lower(),  # type: ignore[arg-type]
+                start_sec=start,
+                end_sec=end,
+            )
+        )
+    for idx, txt in enumerate(lower_third):
+        directives.append(
+            OverlayDirective(
+                overlay_id=f"l3_{idx:02d}",
+                overlay_type="lower_third",
+                text=txt,
+                position="bottom_left",
+                start_sec=start,
+                end_sec=end,
+            )
+        )
+    for idx, p in enumerate(watermarks):
+        directives.append(
+            OverlayDirective(
+                overlay_id=f"wm_{idx:02d}",
+                overlay_type="watermark",
+                source_path=p,
+                position=position.lower(),  # type: ignore[arg-type]
+                opacity=opacity,
+                start_sec=start,
+                end_sec=end,
+            )
+        )
+
+    resolved_enabled = bool(directives) if enabled is None else enabled
+    engine = OverlayEngine()
+    plan = engine.plan_overlays(directives, enabled=resolved_enabled, task_id=task_id)
+
+    if output:
+        out_path = Path(output)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(plan.model_dump_json(indent=2), encoding="utf-8")
+
+    if as_json:
+        click.echo(plan.model_dump_json(indent=2))
+        return
+
+    click.echo(
+        f"OverlayPlan [{plan.task_id}] enabled={plan.enabled} directives={len(plan.directives)}"
+    )
+    for idx, d in enumerate(plan.directives):
+        filt = engine.build_overlay_filter(
+            d,
+            base_label="vbase",
+            overlay_input_idx=idx + 1 if d.source_path else None,
+            out_label=f"vov_{idx}",
+        )
+        click.echo(f"  [{d.overlay_type}] {d.overlay_id} -> {filt}")
+
+
+@cli.command("master-plan")
+@click.option(
+    "--profile",
+    "--preset",
+    "preset",
+    type=click.Choice(["social_1080p", "web_4k", "cinema_master", "prores_hq"], case_sensitive=False),
+    default="social_1080p",
+    show_default=True,
+    help="Mastering output preset.",
+)
+@click.option("--lufs", type=float, default=None, help="Override target integrated loudness (LUFS).")
+@click.option("--sharpen/--no-sharpen", default=True, show_default=True)
+@click.option("--cas/--unsharp", "use_cas", default=True, show_default=True)
+@click.option("--width", type=int, default=1920, show_default=True)
+@click.option("--height", type=int, default=1080, show_default=True)
+@click.option("--fps", type=float, default=30.0, show_default=True)
+@click.option("--json", "as_json", is_flag=True, default=False, help="Emit raw ProductionMasterPlan JSON to stdout.")
+@click.option("--output", "-o", type=click.Path(), default=None, help="Optional file path to write ProductionMasterPlan JSON.")
+@click.option("--task-id", "-t", default="VEAS-04", show_default=True)
+def master_plan(
+    preset: str,
+    lufs: float | None,
+    sharpen: bool,
+    use_cas: bool,
+    width: int,
+    height: int,
+    fps: float,
+    as_json: bool,
+    output: str | None,
+    task_id: str,
+) -> None:
+    """Build a ProductionMasterPlan and run pre-delivery quality gates."""
+    from veas.creative.production_master import ProductionMaster
+    from veas.models.edl import TimelineEDL, VideoSegment
+
+    synthetic_edl = TimelineEDL(
+        task_id=task_id,
+        target_width=width,
+        target_height=height,
+        target_fps=fps,
+        segments=[
+            VideoSegment(
+                segment_id="master_check",
+                source_path=Path("input.mp4"),
+                in_point_sec=0.0,
+                out_point_sec=5.0,
+            )
+        ],
+    )
+    master = ProductionMaster()
+    plan = master.build_master_plan(
+        preset_name=preset.lower(),  # type: ignore[arg-type]
+        target_lufs=lufs,
+        sharpen=sharpen,
+        use_cas=use_cas,
+        edl=synthetic_edl,
+        task_id=task_id,
+    )
+
+    if output:
+        out_path = Path(output)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(plan.model_dump_json(indent=2), encoding="utf-8")
+
+    if as_json:
+        click.echo(plan.model_dump_json(indent=2))
+        return
+
+    click.echo(
+        f"ProductionMasterPlan [{plan.task_id}] preset={plan.preset} passed={plan.passed}"
+    )
+    click.echo(f"  vf: {plan.video_filter_chain}")
+    click.echo(f"  af: {plan.audio_filter_chain}")
+    click.echo(f"  args: {' '.join(plan.ffmpeg_encode_args)}")
+    for chk in plan.audit_checks:
+        click.echo(f"  [{chk.status}] {chk.check_name}: {chk.detail}")
+
+
 def main():
     cli()
 

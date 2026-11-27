@@ -6,9 +6,9 @@ VEAS is an autonomous 6-tier multi-agent post-production framework built on 100%
 
 1. **Tier 1 (Creative Strategy):** `veas-director`, `veas-script`, `veas-storyteller`
 2. **Tier 2 (Multimodal Intelligence):** `veas-ingest`, `veas-transcriber`, `veas-scenedetect`, `veas-slowmo-master`
-3. **Tier 3 (Assembly & Synchronization):** `veas-editor`, `veas-audiosync`, `veas-transitions`
-4. **Tier 4 (Aesthetic Finishing):** `veas-colorist`, `veas-soundengineer`, `veas-motion`, `veas-effects`
-5. **Tier 5 (Quality Control & Render):** `veas-qc-auditor` (QC Quartet), `veas-render-executor`
+3. **Tier 3 (Assembly & Synchronization):** `veas-editor`, `veas-audiosync`, `veas-transitions`, `veas-photo-animator`
+4. **Tier 4 (Aesthetic Finishing):** `veas-colorist`, `veas-soundengineer`, `veas-motion`, `veas-effects`, `veas-overlay`
+5. **Tier 5 (Quality Control & Render):** `veas-qc-auditor` (QC Quartet), `veas-render-executor`, `veas-production-master`
 6. **Tier 6 (Governance & Delivery):** `veas-master-reviewer`, `veas-documenter`, `veas-publisher`, `veas-crop-analyzer`
 
 ## CLI Commands
@@ -22,9 +22,12 @@ VEAS is an autonomous 6-tier multi-agent post-production framework built on 100%
 - `veas plan-transitions <paths...> [--enabled]` — Plan opt-in beat-aware `xfade`/`acrossfade` transitions
 - `veas plan-effects [--effect <preset>]` — Plan opt-in pure-FFmpeg visual finishing effects
 - `veas analyze-crop <input> --target-ar 9:16` — Conditional focus-aware smart crop analysis
+- `veas plan-photos <photo_paths...> [--motion zoom_in]` — Plan opt-in still-photo Ken Burns animation & framing
+- `veas plan-overlays [--pip ...] [--watermark ...]` — Plan opt-in PiP, watermark, lower-third & blend FX overlays
+- `veas master-plan --profile social_1080p` — Build broadcast/cinema `ProductionMasterPlan` & audit gates
 - `veas qc <file>` — Run Quality Control Quartet
 - `veas-lite cut|sync|caption|duck` — Single-turn fast-path FFmpeg operations
 
 ## Zero-Token Routing & Skills
 
-Specialist skills live in `skills/<skill-name>/SKILL.md`. Coordinator routing (`veas/core/coordinator.py`) dispatches deterministically via boolean flags on `HandoffBrief` (`slow_motion`, `storyline_build`, `cinematic_transitions`, `cinematic_effects`, `smart_crop`, `analyze_reference`, `audio_sync`, `color_grade`, `creative_grade`, `sidechain_ducking`, `kinetic_subtitles`, `run_qc`, `vertical_reframe`).
+Specialist skills live in `skills/<skill-name>/SKILL.md`. Coordinator routing (`veas/core/coordinator.py`) dispatches deterministically via boolean flags on `HandoffBrief` (`slow_motion`, `storyline_build`, `cinematic_transitions`, `cinematic_effects`, `smart_crop`, `photo_integration`, `overlay_enabled`, `production_master`, `analyze_reference`, `audio_sync`, `color_grade`, `creative_grade`, `sidechain_ducking`, `kinetic_subtitles`, `run_qc`, `vertical_reframe`).

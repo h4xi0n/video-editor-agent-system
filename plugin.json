@@ -1,6 +1,6 @@
 {
   "name": "video-editor-agent-system",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "author": {
     "name": "h4xi0n"
   },
@@ -14,6 +14,9 @@
     "/veas-storyteller build a 5-act storyline from clips/ synced to soundtrack.mp3",
     "/veas-transitions plan beat-snapped xfade transitions across clips/",
     "/veas-effects apply opt-in film_grain and halation_glow finishing effects",
-    "/veas-crop-analyzer analyze smart 9:16 reframing for input.mp4"
+    "/veas-crop-analyzer analyze smart 9:16 reframing for input.mp4",
+    "/veas-photo-animator animate still photos with Ken Burns zoompan and beat sync",
+    "/veas-overlay add opt-in PiP, watermark, timed lower-third, and blend-mode FX",
+    "/veas-production-master master final render with web_4k or prores_hq profile"
   ]
 }

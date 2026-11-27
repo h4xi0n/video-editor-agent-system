@@ -100,7 +100,7 @@ def test_skills_manifest_integrity():
     assert skills_dir.exists(), f"Skills directory not found at {skills_dir}"
 
     skill_folders = [d for d in skills_dir.iterdir() if d.is_dir()]
-    assert len(skill_folders) >= 15, f"Expected at least 15 skills, found {len(skill_folders)}"
+    assert len(skill_folders) >= 18, f"Expected at least 18 skills, found {len(skill_folders)}"
 
     for folder in skill_folders:
         skill_file = folder / "SKILL.md"
@@ -254,7 +254,7 @@ def test_universal_agent_adapters_present():
 
     claude_manifest = json.loads((root / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
     assert claude_manifest["skills"] == "./skills"
-    assert claude_manifest["version"] == "1.3.0"
+    assert claude_manifest["version"] == "1.4.0"
 
 
 def test_veas_help_includes_veas03_commands():
@@ -330,3 +330,58 @@ def test_veas_analyze_crop_cli(monkeypatch, tmp_path):
     assert parsed["window"]["width"] == 608
     assert parsed["window"]["height"] == 1080
     assert parsed["ffmpeg_filter"] == "crop=608:1080:656:0"
+
+
+def test_veas_help_includes_veas04_commands():
+    """VEAS-04: veas --help exposes plan-photos, plan-overlays, and master-plan."""
+    runner = CliRunner()
+    result = runner.invoke(main_cli, ["--help"])
+    assert result.exit_code == 0
+    assert "plan-photos" in result.output
+    assert "plan-overlays" in result.output
+    assert "master-plan" in result.output
+
+
+def test_veas_plan_photos_cli(tmp_path):
+    """VEAS-04: veas plan-photos --json outputs valid PhotoPlan JSON."""
+    runner = CliRunner()
+    out_file = tmp_path / "photos.json"
+    result = runner.invoke(
+        main_cli,
+        ["plan-photos", "a.jpg", "b.png", "--motion", "zoom_in", "--json", "-o", str(out_file)],
+    )
+    assert result.exit_code == 0
+    parsed = json.loads(result.output)
+    assert parsed["enabled"] is True
+    assert len(parsed["directives"]) == 2
+    assert out_file.exists()
+
+
+def test_veas_plan_overlays_cli(tmp_path):
+    """VEAS-04: veas plan-overlays --json outputs valid OverlayPlan JSON."""
+    runner = CliRunner()
+    out_file = tmp_path / "overlays.json"
+    result = runner.invoke(
+        main_cli,
+        ["plan-overlays", "--pip", "cam.mp4", "--watermark", "logo.png", "--lower-third", "Jane Doe", "--json", "-o", str(out_file)],
+    )
+    assert result.exit_code == 0
+    parsed = json.loads(result.output)
+    assert parsed["enabled"] is True
+    assert len(parsed["directives"]) == 3
+    assert out_file.exists()
+
+
+def test_veas_master_plan_cli(tmp_path):
+    """VEAS-04: veas master-plan --profile prores_hq --json outputs valid ProductionMasterPlan JSON."""
+    runner = CliRunner()
+    out_file = tmp_path / "master.json"
+    result = runner.invoke(
+        main_cli,
+        ["master-plan", "--profile", "prores_hq", "--lufs", "-23", "--json", "-o", str(out_file)],
+    )
+    assert result.exit_code == 0
+    parsed = json.loads(result.output)
+    assert parsed["preset"] == "prores_hq"
+    assert parsed["passed"] is True
+    assert out_file.exists()

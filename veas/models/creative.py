@@ -679,3 +679,228 @@ class CropAnalysisResult(BaseModel):
         if not self.crop_required and self.mode != "identity":
             raise ValueError("When crop_required=False, mode must be 'identity'")
         return self
+
+
+# ---------------------------------------------------------------------------
+# VEAS-04: Photo Integration, Overlay Engine & Production Master
+# ---------------------------------------------------------------------------
+
+SUPPORTED_PHOTO_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".tif", ".tiff"}
+
+PhotoMotionPresetName = Literal[
+    "zoom_in",
+    "zoom_out",
+    "pan_left",
+    "pan_right",
+    "static_clean",
+]
+
+PhotoFramingMode = Literal["blur_pillarbox", "crop_fill"]
+
+
+class PhotoMotionPreset(BaseModel):
+    """Curated Ken Burns / motion preset definition for still-to-video conversion."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    name: PhotoMotionPresetName
+    zoom_start: float = Field(default=1.0, ge=1.0, le=2.0)
+    zoom_end: float = Field(default=1.15, ge=1.0, le=2.0)
+    description: str = Field(min_length=1)
+
+
+class PhotoSegmentDirective(BaseModel):
+    """A single planned still-photo segment converted into a timeline video segment."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    segment_id: str = Field(min_length=1)
+    source_path: str = Field(min_length=1)
+    duration_sec: float = Field(..., gt=0.0, le=60.0)
+    motion_preset: PhotoMotionPresetName = "zoom_in"
+    framing_mode: PhotoFramingMode = "blur_pillarbox"
+    target_width: int = Field(default=1920, gt=0)
+    target_height: int = Field(default=1080, gt=0)
+    target_fps: float = Field(default=30.0, gt=0.0)
+    beat_snapped: bool = False
+
+    @field_validator("source_path")
+    @classmethod
+    def validate_photo_extension(cls, v: str) -> str:
+        from pathlib import Path
+
+        ext = Path(v).suffix.lower()
+        if ext not in SUPPORTED_PHOTO_EXTENSIONS:
+            raise ValueError(
+                f"Unsupported photo extension '{ext}' for '{v}'. "
+                f"Supported: {sorted(SUPPORTED_PHOTO_EXTENSIONS)}"
+            )
+        return v
+
+    @model_validator(mode="after")
+    def validate_even_dimensions(self) -> PhotoSegmentDirective:
+        if self.target_width % 2 != 0 or self.target_height % 2 != 0:
+            raise ValueError(
+                f"target_width ({self.target_width}) and target_height ({self.target_height}) "
+                "must be even for yuv420p encoding"
+            )
+        return self
+
+
+class PhotoPlan(BaseModel):
+    """Complete opt-in still-photo integration plan."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    task_id: str = Field(default="VEAS-04", min_length=1)
+    enabled: bool = False
+    directives: List[PhotoSegmentDirective] = Field(default_factory=list)
+    total_duration_sec: float = Field(default=0.0, ge=0.0)
+
+    @model_validator(mode="after")
+    def validate_opt_in_gate(self) -> PhotoPlan:
+        if not self.enabled and self.directives:
+            raise ValueError("PhotoPlan with enabled=False must have empty directives")
+        if not self.enabled and self.total_duration_sec != 0.0:
+            raise ValueError("PhotoPlan with enabled=False must have total_duration_sec=0.0")
+        return self
+
+
+OverlayType = Literal["pip", "watermark", "lower_third", "blend_fx"]
+
+OverlayPosition = Literal[
+    "top_left",
+    "top_right",
+    "bottom_left",
+    "bottom_right",
+    "center",
+    "custom",
+]
+
+OverlayBlendMode = Literal["screen", "overlay", "lighten", "add", "multiply"]
+
+
+class OverlayDirective(BaseModel):
+    """A single opt-in visual overlay directive."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    overlay_id: str = Field(min_length=1)
+    overlay_type: OverlayType
+    source_path: Optional[str] = Field(
+        default=None,
+        description="Media path for pip, watermark, blend_fx, or graphic lower_third",
+    )
+    position: OverlayPosition = "bottom_right"
+    margin_px: int = Field(default=32, ge=0)
+    custom_x: Optional[int] = Field(default=None, ge=0)
+    custom_y: Optional[int] = Field(default=None, ge=0)
+    scale_width_ratio: float = Field(default=0.25, ge=0.05, le=1.0)
+    opacity: float = Field(default=1.0, gt=0.0, le=1.0)
+    start_sec: float = Field(default=0.0, ge=0.0)
+    end_sec: Optional[float] = Field(default=None, gt=0.0)
+    blend_mode: OverlayBlendMode = "screen"
+    text: Optional[str] = None
+    subtitle_text: Optional[str] = None
+    font_path: Optional[str] = None
+    z_index: int = Field(default=0, ge=0)
+
+    @model_validator(mode="after")
+    def validate_overlay_directive(self) -> OverlayDirective:
+        if self.end_sec is not None and self.end_sec <= self.start_sec:
+            raise ValueError(
+                f"end_sec ({self.end_sec}) must be strictly greater than start_sec ({self.start_sec})"
+            )
+        if self.overlay_type in ("pip", "watermark", "blend_fx") and not self.source_path:
+            raise ValueError(
+                f"overlay_type='{self.overlay_type}' requires a non-empty source_path"
+            )
+        if self.overlay_type == "lower_third" and not self.source_path and not self.text:
+            raise ValueError(
+                "overlay_type='lower_third' requires either source_path or text"
+            )
+        if self.position == "custom" and (self.custom_x is None or self.custom_y is None):
+            raise ValueError("position='custom' requires both custom_x and custom_y")
+        return self
+
+
+class OverlayPlan(BaseModel):
+    """Complete opt-in visual overlay compositing plan."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    task_id: str = Field(default="VEAS-04", min_length=1)
+    enabled: bool = False
+    directives: List[OverlayDirective] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def validate_opt_in_gate(self) -> OverlayPlan:
+        if not self.enabled and self.directives:
+            raise ValueError("OverlayPlan with enabled=False must have empty directives")
+        return self
+
+
+MasteringPresetName = Literal[
+    "social_1080p",
+    "web_4k",
+    "cinema_master",
+    "prores_hq",
+]
+
+
+class MasteringPreset(BaseModel):
+    """Broadcast/cinema-grade encoding and finishing preset specification."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    name: MasteringPresetName
+    container: Literal[".mp4", ".mov"]
+    video_codec: str = Field(min_length=1)
+    pixel_format: str = Field(min_length=1)
+    crf: Optional[int] = Field(default=None, ge=0, le=51)
+    preset_speed: Optional[str] = None
+    profile_v: Optional[str] = None
+    level_v: Optional[str] = None
+    prores_profile: Optional[int] = Field(default=None, ge=0, le=5)
+    audio_codec: str = Field(min_length=1)
+    audio_bitrate: Optional[str] = None
+    audio_sample_rate: int = Field(default=48000, gt=0)
+    target_width: int = Field(..., gt=0)
+    target_height: int = Field(..., gt=0)
+    target_lufs: float = Field(default=-14.0, ge=-30.0, le=-5.0)
+    true_peak_dbtp: float = Field(default=-1.0, ge=-6.0, le=0.0)
+    lra_lu: float = Field(default=7.0, gt=0.0, le=20.0)
+    sharpen_strength: float = Field(default=0.15, ge=0.0, le=1.0)
+    min_bitrate_bps: int = Field(..., gt=0)
+    movflags_faststart: bool = True
+
+
+class ProductionAuditCheck(BaseModel):
+    """Single deterministic pre-delivery quality gate check result."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    check_name: str = Field(min_length=1)
+    status: Literal["PASS", "WARN", "FAIL"]
+    detail: str = Field(min_length=1)
+
+
+class ProductionMasterPlan(BaseModel):
+    """Complete mastering configuration, FFmpeg args, and pre-delivery audit gates."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    task_id: str = Field(default="VEAS-04", min_length=1)
+    enabled: bool = True
+    preset: MasteringPresetName = "social_1080p"
+    video_filter_chain: str = Field(
+        default="",
+        description="Post-overlay/subtitle mastering video filter (e.g. cas/unsharp + setparams)",
+    )
+    audio_filter_chain: str = Field(
+        default="",
+        description="Unified audio mastering chain (highpass + loudnorm + alimiter)",
+    )
+    ffmpeg_encode_args: List[str] = Field(default_factory=list)
+    audit_checks: List[ProductionAuditCheck] = Field(default_factory=list)
+    passed: bool = True

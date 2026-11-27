@@ -73,3 +73,8 @@ class HandoffBrief(BaseModel):
     cinematic_transitions: bool = False
     cinematic_effects: bool = False
     smart_crop: bool = False
+
+    # VEAS-04 routing predicate flags
+    photo_integration: bool = False
+    overlay_enabled: bool = False
+    production_master: bool = False

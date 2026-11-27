@@ -259,3 +259,62 @@ def test_route_veas03_flags_and_handoff_roundtrip(tmp_path):
     assert machine.handoff.cinematic_transitions is True
     assert machine.handoff.cinematic_effects is True
     assert machine.handoff.smart_crop is True
+
+
+def test_route_veas04_flags_and_handoff_roundtrip(tmp_path):
+    """VEAS-04: Zero-token routing for photo_integration, overlay_enabled, production_master."""
+    p_brief = HandoffBrief(
+        task_id="PHOTO-ROUTE",
+        target_agent="veas-coordinator",
+        goal="Animate photos",
+        deliverable="PhotoPlan",
+        photo_integration=True,
+    )
+    assert evaluate_routing_predicates(p_brief) == "veas-photo-animator"
+
+    o_brief = HandoffBrief(
+        task_id="OV-ROUTE",
+        target_agent="veas-coordinator",
+        goal="Apply overlays",
+        deliverable="OverlayPlan",
+        overlay_enabled=True,
+    )
+    assert evaluate_routing_predicates(o_brief) == "veas-overlay"
+
+    m_brief = HandoffBrief(
+        task_id="MASTER-ROUTE",
+        target_agent="veas-coordinator",
+        goal="Master output",
+        deliverable="ProductionMasterPlan",
+        production_master=True,
+    )
+    assert evaluate_routing_predicates(m_brief) == "veas-production-master"
+
+    combined = HandoffBrief(
+        task_id="VEAS04-IO",
+        target_agent="veas-coordinator",
+        goal="Roundtrip",
+        deliverable="Done",
+        photo_integration=True,
+        overlay_enabled=True,
+        production_master=True,
+    )
+    handoff_file = tmp_path / "VEAS04-IO.md"
+    write_handoff(combined, handoff_file)
+    loaded = read_handoff(handoff_file)
+    assert loaded.photo_integration is True
+    assert loaded.overlay_enabled is True
+    assert loaded.production_master is True
+
+    machine = CoordinatorStateMachine(task_id="FWD-04", workspace_root=tmp_path)
+    machine.handoff = machine.handoff.model_copy(
+        update={
+            "photo_integration": True,
+            "overlay_enabled": True,
+            "production_master": True,
+        }
+    )
+    machine.transition_next_tier("veas-photo-animator")
+    assert machine.handoff.photo_integration is True
+    assert machine.handoff.overlay_enabled is True
+    assert machine.handoff.production_master is True

@@ -1,6 +1,6 @@
 {
   "name": "video-editor-agent-system",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Video Editor Agent System (VEAS) - Autonomous 6-Tier Multi-Agent Post-Production Framework",
   "skills": "./skills"
 }

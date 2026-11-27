@@ -4,6 +4,8 @@ from pathlib import Path
 from typing import List, Optional, Tuple
 
 from veas.creative.effects_engine import EffectsEngine
+from veas.creative.overlay_engine import OverlayEngine
+from veas.creative.photo_engine import PhotoToVideoEngine
 from veas.creative.transitions_engine import TransitionsEngine
 from veas.models.creative import CropAnalysisResult
 from veas.models.edl import ExecutionMode, TimelineEDL
@@ -71,6 +73,20 @@ def compile_timeline_filtergraph(
         and edl.effects_plan.enabled
         and edl.effects_plan.directives
     )
+    has_photos = bool(
+        edl.photo_plan
+        and edl.photo_plan.enabled
+        and edl.photo_plan.directives
+    )
+    has_overlays = bool(
+        edl.overlay_plan
+        and edl.overlay_plan.enabled
+        and edl.overlay_plan.directives
+    )
+    has_master = bool(
+        edl.production_master_plan
+        and edl.production_master_plan.enabled
+    )
 
     # 1. Determine if pure STREAM_COPY can be used
     is_pure_stream_copy = (
@@ -87,6 +103,9 @@ def compile_timeline_filtergraph(
         and not has_transitions
         and not has_visual_effects
         and not edl.crop_filter
+        and not has_photos
+        and not has_overlays
+        and not has_master
     )
 
     if is_pure_stream_copy:
@@ -128,26 +147,28 @@ def compile_timeline_filtergraph(
 
     # 2. Frame-accurate filtergraph compilation
     # Collect unique input files and assign input indices
-    input_files: List[Path] = []
+    input_specs: List[List[str]] = []
     file_to_idx: dict[Path, int] = {}
 
     for seg in edl.segments:
         if seg.source_path not in file_to_idx:
-            file_to_idx[seg.source_path] = len(input_files)
-            input_files.append(seg.source_path)
+            file_to_idx[seg.source_path] = len(input_specs)
+            input_specs.append(["-i", str(seg.source_path)])
 
     music_idx: Optional[int] = None
     if edl.audio_bed:
         if edl.audio_bed.source_path not in file_to_idx:
-            music_idx = len(input_files)
+            music_idx = len(input_specs)
             file_to_idx[edl.audio_bed.source_path] = music_idx
-            input_files.append(edl.audio_bed.source_path)
+            input_specs.append(["-i", str(edl.audio_bed.source_path)])
         else:
             music_idx = file_to_idx[edl.audio_bed.source_path]
 
     filter_chains: List[str] = []
     effects_engine = EffectsEngine() if has_visual_effects else None
     transitions_engine = TransitionsEngine() if has_transitions else None
+    photo_engine = PhotoToVideoEngine() if has_photos else None
+    overlay_engine = OverlayEngine() if has_overlays else None
 
     # Segment trim and concat filters
     for i, seg in enumerate(edl.segments):
@@ -213,8 +234,27 @@ def compile_timeline_filtergraph(
         filter_chains.append(v_trim)
         filter_chains.append(a_trim)
 
+    # Photo segments (still-to-video zoompan + silent audio synthesis)
+    n_photo_segs = 0
+    if has_photos and photo_engine and edl.photo_plan:
+        n_photo_segs = len(edl.photo_plan.directives)
+        base_seg_count = len(edl.segments)
+        for p_idx, p_dir in enumerate(edl.photo_plan.directives):
+            p_in_idx = len(input_specs)
+            input_specs.append(photo_engine.build_photo_input_args(p_dir))
+            seg_idx = base_seg_count + p_idx
+            filter_chains.append(
+                photo_engine.build_photo_filter(
+                    p_dir,
+                    p_in_idx,
+                    out_v_label=f"v{seg_idx}",
+                    out_a_label=f"a{seg_idx}",
+                    audio_sample_rate=edl.audio_sample_rate,
+                )
+            )
+
     # Concat or xfade/acrossfade transition chain
-    n_segs = len(edl.segments)
+    n_segs = len(edl.segments) + n_photo_segs
     if has_transitions and transitions_engine and edl.transition_plan:
         directives = edl.transition_plan.directives
         if n_segs == 1 or not directives:
@@ -276,6 +316,23 @@ def compile_timeline_filtergraph(
             filter_chains.append(f"{curr_v}{fx_str}{out_pad}")
             curr_v = out_pad
 
+    # Opt-in Overlay Engine (post-color/effects, pre-subtitles)
+    if has_overlays and overlay_engine and edl.overlay_plan:
+        ov_chains, ov_inputs, curr_v = overlay_engine.compile_overlay_plan(
+            edl.overlay_plan,
+            base_label=curr_v,
+            start_input_idx=len(input_specs),
+            target_width=edl.target_width,
+            target_height=edl.target_height,
+            target_fps=edl.target_fps,
+        )
+        filter_chains.extend(ov_chains)
+        for ov_path, is_still in ov_inputs:
+            if is_still:
+                input_specs.append(["-loop", "1", "-i", str(ov_path)])
+            else:
+                input_specs.append(["-i", str(ov_path)])
+
     # Subtitles burn-in
     if edl.subtitles and edl.subtitles.burn_in:
         sub = edl.subtitles
@@ -291,6 +348,13 @@ def compile_timeline_filtergraph(
         filter_chains.append(f"{curr_v}subtitles={escaped_sub}:force_style='{style}'[vsub]")
         curr_v = "[vsub]"
 
+    # Production Master video finishing (BT.709 setparams + micro-sharpening)
+    if has_master and edl.production_master_plan and edl.production_master_plan.video_filter_chain:
+        filter_chains.append(
+            f"{curr_v}{edl.production_master_plan.video_filter_chain}[vmaster]"
+        )
+        curr_v = "[vmaster]"
+
     # Audio bed & Sidechain ducking
     curr_a = "[aconcat]"
     if edl.audio_bed:
@@ -305,21 +369,31 @@ def compile_timeline_filtergraph(
             filter_chains.append(
                 "[aconcat][m_duck]amix=inputs=2:duration=first:dropout_transition=2[a_mix]"
             )
-            filter_chains.append("[a_mix]loudnorm=I=-14.0:TP=-1.0[a_out]")
-            curr_a = "[a_out]"
         else:
             filter_chains.append(
                 "[aconcat][m_att]amix=inputs=2:duration=first:dropout_transition=2[a_mix]"
             )
+
+        if has_master and edl.production_master_plan and edl.production_master_plan.audio_filter_chain:
+            # Skip inline loudnorm so ProductionMaster applies unified loudnorm once
+            curr_a = "[a_mix]"
+        else:
             filter_chains.append("[a_mix]loudnorm=I=-14.0:TP=-1.0[a_out]")
             curr_a = "[a_out]"
+
+    # Production Master audio finishing (highpass + loudnorm + alimiter)
+    if has_master and edl.production_master_plan and edl.production_master_plan.audio_filter_chain:
+        filter_chains.append(
+            f"{curr_a}{edl.production_master_plan.audio_filter_chain}[a_master]"
+        )
+        curr_a = "[a_master]"
 
     filter_complex_str = ";\n".join(filter_chains)
 
     # Build input args
     cmd: List[str] = []
-    for f in input_files:
-        cmd.extend(["-i", str(f)])
+    for spec in input_specs:
+        cmd.extend(spec)
 
     # Check command length threshold (4,000 chars) for offloading to script
     script_path: Optional[Path] = None
@@ -330,20 +404,33 @@ def compile_timeline_filtergraph(
         cmd.extend(["-filter_complex", filter_complex_str])
 
     # Map output streams
-    cmd.extend(
-        [
-            "-map",
-            curr_v,
-            "-map",
-            curr_a,
-            "-color_primaries",
-            "bt709",
-            "-color_trc",
-            "bt709",
-            "-colorspace",
-            "bt709",
-        ]
-    )
+    cmd.extend(["-map", curr_v, "-map", curr_a])
+
+    if has_master and edl.production_master_plan and edl.production_master_plan.ffmpeg_encode_args:
+        encode_args = edl.production_master_plan.ffmpeg_encode_args
+        if "-color_primaries" not in encode_args:
+            cmd.extend(
+                [
+                    "-color_primaries",
+                    "bt709",
+                    "-color_trc",
+                    "bt709",
+                    "-colorspace",
+                    "bt709",
+                ]
+            )
+        cmd.extend(encode_args)
+    else:
+        cmd.extend(
+            [
+                "-color_primaries",
+                "bt709",
+                "-color_trc",
+                "bt709",
+                "-colorspace",
+                "bt709",
+            ]
+        )
 
     return cmd, script_path
 

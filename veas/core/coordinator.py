@@ -53,6 +53,12 @@ def evaluate_routing_predicates(handoff: HandoffBrief) -> str:
         return "veas-effects"
     if handoff.smart_crop:
         return "veas-crop-analyzer"
+    if handoff.photo_integration:
+        return "veas-photo-animator"
+    if handoff.overlay_enabled:
+        return "veas-overlay"
+    if handoff.production_master:
+        return "veas-production-master"
     if handoff.analyze_reference:
         return "veas-ingest"
     if handoff.audio_sync:
@@ -165,6 +171,9 @@ class CoordinatorStateMachine:
             cinematic_transitions=self.handoff.cinematic_transitions,
             cinematic_effects=self.handoff.cinematic_effects,
             smart_crop=self.handoff.smart_crop,
+            photo_integration=self.handoff.photo_integration,
+            overlay_enabled=self.handoff.overlay_enabled,
+            production_master=self.handoff.production_master,
         )
         self.save()
         return next_tier

@@ -406,3 +406,90 @@ def test_long_beat_flash_triggers_script_offload(tmp_path):
     assert script_path is not None
     assert script_path.exists()
     assert "-filter_complex_script" in cmd
+
+
+def test_compile_veas04_photo_overlay_master_and_stream_copy_guards(tmp_path):
+    """VEAS-04: PhotoPlan, OverlayPlan (post-color, pre-subtitles), and ProductionMasterPlan integration."""
+    import pytest
+
+    from veas.creative.overlay_engine import OverlayEngine
+    from veas.creative.photo_engine import PhotoToVideoEngine
+    from veas.creative.production_master import ProductionMaster
+    from veas.models.creative import OverlayDirective
+
+    photo_plan = PhotoToVideoEngine().plan_photos(
+        ["still.jpg"], enabled=True, motion_preset="zoom_in", framing_mode="blur_pillarbox"
+    )
+    overlay_plan = OverlayEngine().plan_overlays(
+        [
+            OverlayDirective(
+                overlay_id="wm",
+                overlay_type="watermark",
+                source_path="logo.png",
+                opacity=0.4,
+            )
+        ],
+        enabled=True,
+    )
+    master_plan = ProductionMaster().build_master_plan("social_1080p")
+
+    edl = TimelineEDL(
+        task_id="VEAS04-FG",
+        segments=[
+            VideoSegment(
+                segment_id="seg_01",
+                source_path=Path("clip.mp4"),
+                in_point_sec=0.0,
+                out_point_sec=5.0,
+                execution_mode=ExecutionMode.FRAME_ACCURATE,
+            )
+        ],
+        audio_bed=AudioBed(source_path=Path("music.mp3"), ducking_enabled=True),
+        color_grade=ColorGradeSpec(contrast=1.1),
+        subtitles=SubtitleSpec(transcript_path=Path("subs.srt"), burn_in=True),
+        photo_plan=photo_plan,
+        overlay_plan=overlay_plan,
+        production_master_plan=master_plan,
+    )
+    cmd, _ = compile_timeline_filtergraph(edl, tmp_path)
+    cmd_str = " ".join(cmd)
+
+    # Photo input + anullsrc + concat n=2
+    assert "-loop 1 -t 4.000 -i still.jpg" in cmd_str
+    assert "anullsrc=channel_layout=stereo" in cmd_str
+    assert "concat=n=2:v=1:a=1[vconcat][aconcat]" in cmd_str
+
+    # Overlay placed post-color and pre-subtitles
+    assert cmd_str.index("[vcolor]") < cmd_str.index("[vov]") < cmd_str.index("[vsub]")
+
+    # Production master video/audio + no duplicate loudnorm
+    assert "[vmaster]" in cmd_str
+    assert "[a_master]" in cmd_str
+    assert cmd_str.count("loudnorm=") == 1
+    assert "-c:v libx264" in cmd_str
+
+    # STREAM_COPY must be rejected when any VEAS-04 plan is active
+    sc_seg = VideoSegment(
+        segment_id="sc",
+        source_path=Path("clip.mp4"),
+        in_point_sec=0.0,
+        out_point_sec=5.0,
+        execution_mode=ExecutionMode.STREAM_COPY,
+    )
+    for kwargs in (
+        {"photo_plan": photo_plan},
+        {"overlay_plan": overlay_plan},
+        {"production_master_plan": master_plan},
+    ):
+        with pytest.raises(ValueError, match="STREAM_COPY"):
+            TimelineEDL(task_id="ERR-SC", segments=[sc_seg], **kwargs)
+
+    # Disabled plans preserve STREAM_COPY
+    disabled_edl = TimelineEDL(
+        task_id="OK-SC",
+        segments=[sc_seg],
+        photo_plan=PhotoToVideoEngine().plan_photos([], enabled=False),
+        overlay_plan=OverlayEngine().plan_overlays([], enabled=False),
+    )
+    cmd_sc, _ = compile_timeline_filtergraph(disabled_edl, tmp_path)
+    assert "-c" in cmd_sc and "copy" in cmd_sc

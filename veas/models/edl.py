@@ -6,7 +6,13 @@ from typing import List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from veas.models.creative import EffectsPlan, TransitionPlan
+from veas.models.creative import (
+    EffectsPlan,
+    OverlayPlan,
+    PhotoPlan,
+    ProductionMasterPlan,
+    TransitionPlan,
+)
 
 
 class ExecutionMode(str, Enum):
@@ -107,6 +113,9 @@ class TimelineEDL(BaseModel):
     transition_plan: Optional[TransitionPlan] = None
     effects_plan: Optional[EffectsPlan] = None
     crop_filter: Optional[str] = None
+    photo_plan: Optional[PhotoPlan] = None
+    overlay_plan: Optional[OverlayPlan] = None
+    production_master_plan: Optional[ProductionMasterPlan] = None
 
     @model_validator(mode="after")
     def validate_timeline_invariants(self) -> "TimelineEDL":
@@ -123,6 +132,20 @@ class TimelineEDL(BaseModel):
             and self.effects_plan.enabled
             and self.effects_plan.directives
         )
+        has_photos = bool(
+            self.photo_plan
+            and self.photo_plan.enabled
+            and self.photo_plan.directives
+        )
+        has_overlays = bool(
+            self.overlay_plan
+            and self.overlay_plan.enabled
+            and self.overlay_plan.directives
+        )
+        has_master = bool(
+            self.production_master_plan
+            and self.production_master_plan.enabled
+        )
         has_effects = bool(
             self.color_grade
             or (self.audio_bed and self.audio_bed.ducking_enabled)
@@ -130,6 +153,9 @@ class TimelineEDL(BaseModel):
             or has_transitions
             or has_visual_effects
             or self.crop_filter
+            or has_photos
+            or has_overlays
+            or has_master
         )
         if has_effects:
             for seg in self.segments:
@@ -137,7 +163,8 @@ class TimelineEDL(BaseModel):
                     raise ValueError(
                         f"Segment {seg.segment_id} specifies STREAM_COPY, but active "
                         f"aesthetic filters (color grade, ducking, subtitles, transitions, "
-                        f"effects, or crop) require FRAME_ACCURATE re-encoding."
+                        f"effects, crop, photos, overlays, or mastering) require "
+                        f"FRAME_ACCURATE re-encoding."
                     )
 
         for seg in self.segments:

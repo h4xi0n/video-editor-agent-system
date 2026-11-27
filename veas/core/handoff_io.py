@@ -88,6 +88,13 @@ def read_handoff(file_path: Path) -> HandoffBrief:
     cinematic_transitions = get_bool("CINEMATIC_TRANSITIONS") or get_bool("TRANSITIONS")
     cinematic_effects = get_bool("CINEMATIC_EFFECTS") or get_bool("EFFECTS")
     smart_crop = get_bool("SMART_CROP") or get_bool("CROP")
+    photo_integration = (
+        get_bool("PHOTO_INTEGRATION") or get_bool("PHOTO_ANIMATE") or get_bool("PHOTO")
+    )
+    overlay_enabled = (
+        get_bool("OVERLAY_ENABLED") or get_bool("OVERLAY_APPLY") or get_bool("OVERLAY")
+    )
+    production_master = get_bool("PRODUCTION_MASTER") or get_bool("MASTER")
 
     return HandoffBrief(
         task_id=task_id,
@@ -112,6 +119,9 @@ def read_handoff(file_path: Path) -> HandoffBrief:
         cinematic_transitions=cinematic_transitions,
         cinematic_effects=cinematic_effects,
         smart_crop=smart_crop,
+        photo_integration=photo_integration,
+        overlay_enabled=overlay_enabled,
+        production_master=production_master,
     )
 
 
@@ -177,6 +187,12 @@ def write_handoff(brief: HandoffBrief, file_path: Path) -> Path:
         lines.append("CINEMATIC_EFFECTS: yes")
     if brief.smart_crop:
         lines.append("SMART_CROP: yes")
+    if brief.photo_integration:
+        lines.append("PHOTO_INTEGRATION: yes")
+    if brief.overlay_enabled:
+        lines.append("OVERLAY_ENABLED: yes")
+    if brief.production_master:
+        lines.append("PRODUCTION_MASTER: yes")
 
     lines.append("DONE")
 

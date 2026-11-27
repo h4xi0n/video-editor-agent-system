@@ -97,11 +97,14 @@ VEAS decouples **creative intent** (narrative pacing, tone, and editorial direct
 | **Tier 3** | `veas-editor` | Generates declarative Pydantic v2 `TimelineEDL` models, cutting dead air and assembling tracks. |
 | **Tier 3** | `veas-slowmo-master` | Detects cinematic slow-motion candidates, builds speed-ramp segments, and selects native HFR `setpts` vs. `minterpolate` optical flow (`SlowMoMaster`). |
 | **Tier 3** | `veas-transitions` | Plans opt-in, beat-aware FFmpeg `xfade` / `acrossfade` transitions across curated presets (`TransitionsEngine`). |
+| **Tier 3** | `veas-photo-animator` | Animates still photos with Ken Burns motion presets, aspect-ratio framing, and beat-aligned durations (`PhotoToVideoEngine`). |
 | **Tier 4** | `veas-colorist` | Injects 3D LUTs, parametric tone curves, and ensures Rec.709 broadcast legal gamut. |
 | **Tier 4** | `veas-soundengineer`| Balances audio dialogue, applies sidechain ducking (-14 dB), and masters to EBU R128 (-14 LUFS). |
 | **Tier 4** | `veas-motion` | Generates word-highlighted ASS subtitles and graphic overlays. |
 | **Tier 4** | `veas-effects` | Applies opt-in pure-FFmpeg visual finishing and motion effects (`EffectsEngine`). |
+| **Tier 4** | `veas-overlay` | Composites opt-in Picture-in-Picture, watermarks, timed lower-thirds, and blend-mode overlays (`OverlayEngine`). |
 | **Tier 4** | `veas-crop-analyzer` | Conditionally analyzes aspect ratios (`16:9` → `9:16`, `4:5`, `1:1`) with face/motion/edge-saliency focus detection (`CropAnalyzer`). |
+| **Tier 5** | `veas-production-master` | Builds broadcast/cinema mastering plans (BT.709, `highpass` + `loudnorm` + `alimiter`) and runs `audit_edl()` quality gates (`ProductionMaster`). |
 | **Tier 5** | `veas-qc-auditor` | Dispatches the **Quality Quartet** (`avsync`, `color`, `loudness`, `render`) to verify broadcast readiness. |
 | **Tier 5** | `veas-render-executor` | Compiles optimized FFmpeg filtergraphs and streams hardware-accelerated transcoding. |
 | **Tier 6** | `veas-master-reviewer`| Enforces Step 0–0o review gates; verifies QC audit reports before final signoff. |
@@ -199,6 +202,9 @@ VEAS includes a modular **Creative Intelligence Layer** for reference-driven fil
 - **Cinematic Transitions Agent (`veas-transitions` / `TransitionsEngine`)** (`veas/creative/transitions_engine.py`): Opt-in (`--enabled/--disabled`) beat-aware `xfade` / `acrossfade` transition planner supporting 10 curated `TRANSITION_PRESETS` (`dissolve`, `smoothleft`, `smoothright`, `wipeleft`, `fadeblack`, `circleopen`, `zoomin`, `radial`, `whip_pan`, `luma_fade`).
 - **Cinematic Effects Agent (`veas-effects` / `EffectsEngine`)** (`veas/creative/effects_engine.py`): Opt-in pure-FFmpeg visual finishing and motion effects planner supporting 8 `EFFECT_PRESETS` (`film_grain`, `vignette`, `halation_glow`, `cinemascope`, `chromatic_aberration`, `ken_burns`, `beat_flash`, `handheld_micro`).
 - **Smart Crop Analysis (`veas-crop-analyzer` / `CropAnalyzer`)** (`veas/creative/crop_analyzer.py`): Conditional aspect-ratio cropping (`is_crop_required` checks `|src_ar - dst_ar| / dst_ar > tolerance`, only cropping when required, e.g., `16:9` → `9:16`) with automatic face/motion/edge-saliency focus detection.
+- **Photo-to-Video Animator (`veas-photo-animator` / `PhotoToVideoEngine`)** (`veas/creative/photo_engine.py`): Opt-in still-photo animation and aspect-ratio framing engine supporting 5 Ken Burns motion presets (`zoom_in`, `zoom_out`, `pan_left`, `pan_right`, `static_clean`), `blur_pillarbox` vs. `crop_fill` framing, and beat-aligned durations (`--beats` / `--bpm`).
+- **Overlay Agent (`veas-overlay` / `OverlayEngine`)** (`veas/creative/overlay_engine.py`): Opt-in visual compositing engine supporting Picture-in-Picture (`pip`), watermarks (`watermark`), timed lower-thirds (`lower_third`), and blend-mode overlays (`blend_fx` with `screen`, `overlay`, `lighten`, `add`, `multiply`).
+- **Production Master Agent (`veas-production-master` / `ProductionMaster`)** (`veas/creative/production_master.py`): Broadcast and cinema mastering planner supporting 4 `MASTERING_PRESETS` (`social_1080p`, `web_4k`, `cinema_master`, `prores_hq`), BT.709 color tagging, `highpass` + `loudnorm` + `alimiter` audio mastering, optional `cas`/`unsharp` sharpening, and `audit_edl()` pre-delivery quality gates.
 
 ### 8 Cinematic Mood Profiles
 
@@ -287,13 +293,65 @@ veas analyze-crop assets/raw_take.mp4 --target-ar 9:16 --tolerance 0.02 --sample
 #   --json                       Emit raw CropAnalysisResult JSON to stdout
 #   --output, -o PATH            Optional file path to write CropAnalysisResult JSON
 
-# 9. Assemble complete video project with natural language prompt
+# 9. Plan opt-in still-photo Ken Burns animation and aspect-ratio framing
+veas plan-photos assets/photo1.jpg assets/photo2.png --motion zoom_in --framing blur_pillarbox --duration 4.0 --output .veas/context/creative/photos.json
+# Options:
+#   --enabled / --disabled       Opt-in gate (auto-enabled when photo paths are passed)
+#   --motion [zoom_in|zoom_out|pan_left|pan_right|static_clean]
+#                                Ken Burns / motion preset (default: zoom_in)
+#   --framing [blur_pillarbox|crop_fill]
+#                                Aspect-ratio framing mode (default: blur_pillarbox)
+#   --duration FLOAT             Default duration per photo in seconds (default: 4.0)
+#   --beats PATH                 Optional JSON file with beat timestamps
+#   --bpm FLOAT                  Optional BPM for beat-aligned durations
+#   --width INTEGER              Target video width (even, default: 1920)
+#   --height INTEGER             Target video height (even, default: 1080)
+#   --fps FLOAT                  Target frame rate (default: 30.0)
+#   --json                       Emit raw PhotoPlan JSON to stdout
+#   --output, -o PATH            Optional file path to write PhotoPlan JSON
+#   --task-id, -t TEXT           Task ID (default: VEAS-04)
+
+# 10. Plan opt-in PiP, watermark, timed lower-third, and blend-mode overlays
+veas plan-overlays --pip assets/cam.mp4 --watermark assets/logo.png --lower-third "Host Name" --blend-fx assets/flare.mp4 --position bottom_right --opacity 0.9 --output .veas/context/creative/overlays.json
+# Options:
+#   --enabled / --disabled       Opt-in gate (auto-enabled if any overlay is passed)
+#   --pip PATH                   Picture-in-Picture overlay media path (repeatable)
+#   --watermark, --logo PATH     Watermark/logo image path (repeatable)
+#   --lower-third TEXT           Lower-third text caption (repeatable)
+#   --blend-fx PATH              Blend-mode texture/light-leak media path (repeatable)
+#   --position [top_left|top_right|bottom_left|bottom_right|center]
+#                                Overlay position (default: bottom_right)
+#   --opacity FLOAT              Overlay opacity (default: 1.0)
+#   --blend-mode [screen|overlay|lighten|add|multiply]
+#                                Blend mode for blend-fx overlays (default: screen)
+#   --start FLOAT                Overlay start time in seconds (default: 0.0)
+#   --end FLOAT                  Optional overlay end time in seconds
+#   --json                       Emit raw OverlayPlan JSON to stdout
+#   --output, -o PATH            Optional file path to write OverlayPlan JSON
+#   --task-id, -t TEXT           Task ID (default: VEAS-04)
+
+# 11. Build a ProductionMasterPlan and run pre-delivery quality gates
+veas master-plan --preset social_1080p --sharpen --cas --output .veas/context/creative/master.json
+# Options:
+#   --profile, --preset [social_1080p|web_4k|cinema_master|prores_hq]
+#                                Mastering output preset (default: social_1080p)
+#   --lufs FLOAT                 Override target integrated loudness (LUFS)
+#   --sharpen / --no-sharpen     Enable or disable sharpening (default: sharpen)
+#   --cas / --unsharp            Use CAS or unsharp sharpening filter (default: cas)
+#   --width INTEGER              Target video width (default: 1920)
+#   --height INTEGER             Target video height (default: 1080)
+#   --fps FLOAT                  Target frame rate (default: 30.0)
+#   --json                       Emit raw ProductionMasterPlan JSON to stdout
+#   --output, -o PATH            Optional file path to write ProductionMasterPlan JSON
+#   --task-id, -t TEXT           Task ID (default: VEAS-04)
+
+# 12. Assemble complete video project with natural language prompt
 veas assemble "Create a tutorial cut: remove dead air, sync studio mic, apply filmic grade, export 16:9 and 9:16"
 
-# 10. Run standalone Quality Control Quartet audit
+# 13. Run standalone Quality Control Quartet audit
 veas qc dist/master.mp4
 
-# 11. Check workspace workflow status
+# 14. Check workspace workflow status
 veas status
 ```
 

@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added — VEAS-04: Photo-to-Video Animator, Overlay Agent & Production Master
+- **Photo-to-Video Animator (`veas/creative/photo_engine.py`, `veas-photo-animator`)**:
+  - Added `PhotoToVideoEngine` and `PHOTO_MOTION_PRESETS` (`zoom_in`, `zoom_out`, `pan_left`, `pan_right`, `static_clean`) with `blur_pillarbox` vs. `crop_fill` aspect-ratio framing and beat-aligned durations (`--beats` / `--bpm`).
+  - Added `veas plan-photos` CLI command supporting `--enabled/--disabled`, `--motion`, `--framing`, `--duration`, `--beats`, `--bpm`, `--width`, `--height`, `--fps`, `--json`, `--output`, and `--task-id`.
+- **Overlay Agent (`veas/creative/overlay_engine.py`, `veas-overlay`)**:
+  - Added `OverlayEngine` for opt-in visual compositing of Picture-in-Picture (`pip`), watermarks (`watermark`), timed lower-thirds (`lower_third`), and blend-mode overlays (`blend_fx` with `screen`, `overlay`, `lighten`, `add`, `multiply`).
+  - Added `veas plan-overlays` CLI command supporting `--enabled/--disabled`, `--pip`, `--watermark`/`--logo`, `--lower-third`, `--blend-fx`, `--position`, `--opacity`, `--blend-mode`, `--start`, `--end`, `--json`, `--output`, and `--task-id`.
+- **Production Master Agent (`veas/creative/production_master.py`, `veas-production-master`)**:
+  - Added `ProductionMaster` and `MASTERING_PRESETS` (`social_1080p`, `web_4k`, `cinema_master`, `prores_hq`) with BT.709 color tagging, `highpass` + `loudnorm` + `alimiter` audio mastering, optional `cas`/`unsharp` sharpening, and `audit_edl()` pre-delivery quality gates.
+  - Added `veas master-plan` CLI command supporting `--profile`/`--preset`, `--lufs`, `--sharpen/--no-sharpen`, `--cas/--unsharp`, `--width`, `--height`, `--fps`, `--json`, `--output`, and `--task-id`.
+- **Verification**: `uv run pytest tests/ -v` passed `249 passed in 2.03s` (`0` failed, `0` skipped) and `uv run ruff check veas tests` passed (`All checks passed!`).
+
 ### Added — VEAS-03: Opt-In Cinematic Transitions, Visual Effects & Smart Crop Analysis
 - **Cinematic Transitions Agent (`veas/creative/transitions_engine.py`, `veas-transitions`)**:
   - Added `TransitionsEngine` and `TRANSITION_PRESETS` (`dissolve`, `smoothleft`, `smoothright`, `wipeleft`, `fadeblack`, `circleopen`, `zoomin`, `radial`, `whip_pan`, `luma_fade`) for opt-in (`--enabled/--disabled`) beat-aware `xfade` / `acrossfade` transition planning.
