@@ -160,3 +160,204 @@ def synthetic_audio_pair():
     tgt[burst_mask_tgt] = np.sin(2 * np.pi * 440 * (t[burst_mask_tgt] - 1.5))
 
     return ref, tgt, sr
+
+
+# ---------------------------------------------------------------------------
+# CREA-01: Synthetic creative intelligence fixtures
+# ---------------------------------------------------------------------------
+
+FIXTURE_BEAT_TIMES_120BPM = [i * 0.5 for i in range(120)]
+FIXTURE_BEAT_TIMES_128BPM = [round(i * (60.0 / 128), 4) for i in range(128)]
+FIXTURE_BEAT_TIMES_70BPM = [round(i * (60.0 / 70), 4) for i in range(70)]
+
+
+@pytest.fixture
+def fixture_dominant_palette():
+    from veas.models.creative import DominantPalette
+
+    return DominantPalette(
+        hex_colors=["#FF6B35", "#004E89", "#1A936F", "#C6D8AF", "#F18F01"],
+        lab_centroids=[
+            [55.0, 38.0, 42.0],
+            [19.0, 10.0, -42.0],
+            [55.0, -34.0, 20.0],
+            [83.0, -11.0, 11.0],
+            [65.0, 20.0, 60.0],
+        ],
+        saturation_mean=0.72,
+        brightness_mean=0.58,
+    )
+
+
+@pytest.fixture
+def fixture_audio_profile_energetic():
+    from veas.models.creative import AudioProfile
+
+    return AudioProfile(
+        bpm=128.0,
+        beat_times=FIXTURE_BEAT_TIMES_128BPM,
+        spectral_centroid_mean=4200.0,
+        zcr_mean=0.12,
+        energy_envelope=[0.3, 0.5, 0.8, 0.9, 0.7, 0.4],
+        tempo_stability=0.05,
+    )
+
+
+@pytest.fixture
+def fixture_audio_profile_slow():
+    from veas.models.creative import AudioProfile
+
+    return AudioProfile(
+        bpm=70.0,
+        beat_times=FIXTURE_BEAT_TIMES_70BPM,
+        spectral_centroid_mean=1800.0,
+        zcr_mean=0.04,
+        energy_envelope=[0.1, 0.15, 0.2, 0.18, 0.12, 0.1],
+        tempo_stability=0.04,
+    )
+
+
+@pytest.fixture
+def fixture_motion_dynamic():
+    from veas.models.creative import MotionProfile
+
+    return MotionProfile(mean_magnitude=10.5, peak_magnitude=24.0, motion_class="dynamic")
+
+
+@pytest.fixture
+def fixture_motion_static():
+    from veas.models.creative import MotionProfile
+
+    return MotionProfile(mean_magnitude=0.5, peak_magnitude=0.9, motion_class="static")
+
+
+@pytest.fixture
+def fixture_motion_frantic():
+    from veas.models.creative import MotionProfile
+
+    return MotionProfile(mean_magnitude=22.0, peak_magnitude=50.0, motion_class="frantic")
+
+
+@pytest.fixture
+def fixture_motion_gentle():
+    from veas.models.creative import MotionProfile
+
+    return MotionProfile(mean_magnitude=2.5, peak_magnitude=6.0, motion_class="gentle")
+
+
+@pytest.fixture
+def fixture_shot_boundaries(fixture_dominant_palette):
+    from veas.models.creative import ShotBoundary
+
+    return [
+        ShotBoundary(
+            start_sec=0.0, end_sec=4.0, duration_sec=4.0, dominant_palette=fixture_dominant_palette
+        ),
+        ShotBoundary(
+            start_sec=4.0, end_sec=8.0, duration_sec=4.0, dominant_palette=fixture_dominant_palette
+        ),
+        ShotBoundary(
+            start_sec=8.0, end_sec=12.0, duration_sec=4.0, dominant_palette=fixture_dominant_palette
+        ),
+    ]
+
+
+@pytest.fixture
+def fixture_reference_analysis(
+    fixture_shot_boundaries,
+    fixture_audio_profile_energetic,
+    fixture_motion_dynamic,
+    fixture_dominant_palette,
+):
+    from veas.models.creative import ReferenceAnalysis
+
+    return ReferenceAnalysis(
+        source_path="/tmp/test_ref.mp4",
+        duration_sec=60.0,
+        shot_boundaries=fixture_shot_boundaries,
+        audio=fixture_audio_profile_energetic,
+        motion=fixture_motion_dynamic,
+        palette=fixture_dominant_palette,
+        avg_shot_duration_sec=3.0,
+        cut_rhythm_class="fast",
+    )
+
+
+@pytest.fixture
+def fixture_pacing_map():
+    from veas.models.creative import PacingMap, PacingSegment
+
+    return PacingMap(
+        segments=[
+            PacingSegment(
+                start_sec=0.0,
+                end_sec=20.0,
+                cut_points=[2.0, 4.0, 8.0, 12.0, 16.0],
+                rhythm_pattern="fast-paced",
+                energy_level=0.5,
+            ),
+            PacingSegment(
+                start_sec=20.0,
+                end_sec=40.0,
+                cut_points=[22.0, 26.0, 30.0, 34.0, 38.0],
+                rhythm_pattern="fast-paced",
+                energy_level=0.85,
+            ),
+            PacingSegment(
+                start_sec=40.0,
+                end_sec=60.0,
+                cut_points=[44.0, 48.0, 52.0, 56.0],
+                rhythm_pattern="cinematic",
+                energy_level=0.7,
+            ),
+        ],
+        total_duration_sec=60.0,
+        beat_aligned=True,
+        bpm=128.0,
+    )
+
+
+@pytest.fixture
+def fixture_color_grade_profile():
+    from veas.models.creative import ColorGradeProfile
+
+    return ColorGradeProfile(
+        mood="vibrant-pop",
+        shadows_rgb=(0.02, 0.01, 0.03),
+        midtones_rgb=(1.00, 1.02, 1.00),
+        highlights_rgb=(1.10, 1.08, 1.05),
+        saturation_scale=1.40,
+        contrast_scale=1.05,
+        lut_name="vibrant_pop.cube",
+    )
+
+
+@pytest.fixture
+def fixture_subtitle_style_profile():
+    from veas.models.creative import SubtitleStyleProfile
+
+    return SubtitleStyleProfile(
+        animation="kinetic-bounce",
+        font_size_scale=1.1,
+        color_hex="#FFFFFF",
+        outline_weight=2.5,
+        timing_lead_frames=3,
+    )
+
+
+@pytest.fixture
+def fixture_creative_style_profile(
+    fixture_reference_analysis,
+    fixture_pacing_map,
+    fixture_color_grade_profile,
+    fixture_subtitle_style_profile,
+):
+    from veas.models.creative import CreativeStyleProfile
+
+    return CreativeStyleProfile(
+        reference_analysis=fixture_reference_analysis,
+        pacing_map=fixture_pacing_map,
+        color_grade=fixture_color_grade_profile,
+        subtitle_style=fixture_subtitle_style_profile,
+        director_notes="Mood: vibrant-pop | Rhythm: fast | Motion: dynamic",
+    )

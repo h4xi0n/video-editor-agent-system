@@ -61,3 +61,8 @@ class HandoffBrief(BaseModel):
     vertical_reframe: bool = False
     run_qc: bool = False
     remediation: bool = False
+
+    # Creative Intelligence routing predicate flags
+    analyze_reference: bool = False
+    creative_grade: bool = False
+    reference_video_path: Optional[str] = None

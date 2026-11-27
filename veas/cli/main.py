@@ -180,6 +180,97 @@ def status():
     click.echo("VEAS Workflow Status: Idle / Ready")
 
 
+@cli.command("analyze-reference")
+@click.argument("video_path", type=click.Path(exists=True))
+@click.option(
+    "--output",
+    "-o",
+    type=click.Choice(["json", "yaml"], case_sensitive=False),
+    default="json",
+    show_default=True,
+    help="Output serialization format.",
+)
+@click.option(
+    "--style-profile",
+    is_flag=True,
+    default=False,
+    help="Also derive and emit CreativeStyleProfile (color grade + subtitle style).",
+)
+@click.option(
+    "--task-id",
+    "-t",
+    default="VEAS-01",
+    show_default=True,
+    help="Task ID used to scope output files.",
+)
+def analyze_reference(
+    video_path: str,
+    output: str,
+    style_profile: bool,
+    task_id: str,
+) -> None:
+    """Analyze a reference video and emit a ReferenceAnalysis creative fingerprint."""
+    from veas.creative.pacing_engine import PacingEngine
+    from veas.creative.reference_analyzer import ReferenceAnalyzer
+    from veas.creative.style_transfer import StyleTransfer
+    from veas.models.creative import CreativeStyleProfile
+
+    fmt = output.lower()
+    target = Path(video_path)
+    click.echo(f"Analyzing reference: {target.name}")
+
+    analyzer = ReferenceAnalyzer()
+    analysis = analyzer.analyze(target)
+    click.echo(
+        f"  Detected {len(analysis.shot_boundaries)} shots | "
+        f"BPM={analysis.audio.bpm:.1f} | "
+        f"Rhythm={analysis.cut_rhythm_class} | "
+        f"Motion={analysis.motion.motion_class}"
+    )
+
+    out_dir = Path(".veas") / "context" / "creative"
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    ref_path = out_dir / f"{task_id}.reference.{fmt}"
+    if fmt == "json":
+        ref_path.write_text(analysis.model_dump_json(indent=2), encoding="utf-8")
+    else:
+        import yaml
+
+        ref_path.write_text(yaml.safe_dump(analysis.model_dump(), sort_keys=False), encoding="utf-8")
+    click.echo(f"  Written: {ref_path}")
+
+    if style_profile:
+        engine = PacingEngine()
+        transfer = StyleTransfer()
+        pacing_map = engine.generate_pacing_map(
+            analysis, target_duration_sec=analysis.duration_sec
+        )
+        color_grade, subtitle_style = transfer.derive_style(analysis)
+        profile = CreativeStyleProfile(
+            reference_analysis=analysis,
+            pacing_map=pacing_map,
+            color_grade=color_grade,
+            subtitle_style=subtitle_style,
+            director_notes=(
+                f"Mood: {color_grade.mood} | "
+                f"Rhythm: {analysis.cut_rhythm_class} | "
+                f"Motion: {analysis.motion.motion_class}"
+            ),
+        )
+        style_path = out_dir / f"{task_id}.style.{fmt}"
+        if fmt == "json":
+            style_path.write_text(profile.model_dump_json(indent=2), encoding="utf-8")
+        else:
+            import yaml
+
+            style_path.write_text(
+                yaml.safe_dump(profile.model_dump(), sort_keys=False), encoding="utf-8"
+            )
+        click.echo(f"  Style profile written: {style_path}")
+        click.echo(f"  Colour mood: {color_grade.mood} | Subtitle: {subtitle_style.animation}")
+
+
 def main():
     cli()
 

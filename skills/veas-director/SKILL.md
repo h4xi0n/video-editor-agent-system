@@ -26,3 +26,24 @@ description: Tier 1 Creative Treatment, narrative arc, emotional pacing, and sce
 
 DONE
 ```
+
+## Cinematographic Framework (Creative Intelligence)
+
+When a `CreativeStyleProfile` exists at `.veas/context/creative/{TASK_ID}.style.json`,
+the Director MUST load it before constructing `CreativeTreatment`.
+
+### Reference-Driven Shot Selection
+Use `creative_director_ext.build_director_prompt(treatment, style_profile)` to enrich the
+treatment with reference-matched shot type sequences from `SHOT_TYPE_SEQUENCES`.
+
+### Emotional Arc Templates
+Map `treatment.emotional_arc` to `EMOTIONAL_ARC_PROMPTS[arc_type]` for cinematographic
+direction text. Inject into `director_notes` field of `CreativeStyleProfile`.
+
+### Cinematographic Principles
+Apply all principles in `CINEMATOGRAPHIC_PRINCIPLES` when specifying shot composition
+guidance in `NarrativeSection.narrative_purpose` fields.
+
+### Pacing Integration
+Use `creative_director_ext.build_shot_rhythm_instruction(style_profile.pacing_map)` to
+generate the cut-rhythm instruction block and append it to the Treatment Summary output.

@@ -4,6 +4,18 @@ import json
 from pathlib import Path
 from typing import List, Optional
 
+from veas.models.creative import (
+    AudioProfile,
+    ColorGradeProfile,
+    CreativeStyleProfile,
+    DominantPalette,
+    MotionProfile,
+    PacingMap,
+    PacingSegment,
+    ReferenceAnalysis,
+    ShotBoundary,
+    SubtitleStyleProfile,
+)
 from veas.models.edl import (
     AudioBed,
     ColorGradeSpec,
@@ -76,6 +88,17 @@ __all__ = [
     "SpawnStatus",
     "ModelClass",
     "HandoffBrief",
+    # Creative
+    "DominantPalette",
+    "AudioProfile",
+    "MotionProfile",
+    "ShotBoundary",
+    "ReferenceAnalysis",
+    "PacingSegment",
+    "PacingMap",
+    "ColorGradeProfile",
+    "SubtitleStyleProfile",
+    "CreativeStyleProfile",
     # Helper
     "export_schemas",
 ]
@@ -93,6 +116,8 @@ def export_schemas(output_dir: Optional[Path] = None) -> List[Path]:
         "QCAuditReport": QCAuditReport,
         "RenderManifest": RenderManifest,
         "HandoffBrief": HandoffBrief,
+        "ReferenceAnalysis": ReferenceAnalysis,
+        "CreativeStyleProfile": CreativeStyleProfile,
     }
 
     generated_paths = []

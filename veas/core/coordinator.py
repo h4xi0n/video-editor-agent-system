@@ -32,8 +32,10 @@ def evaluate_routing_predicates(handoff: HandoffBrief) -> str:
         slow, and susceptible to non-deterministic routing drift.
 
         Zero-token routing inspects structured boolean flags in the handoff brief:
+        - `analyze_reference`: Routes directly to `veas-ingest` (reference analysis pipeline).
         - `audio_sync`: Routes directly to `veas-audiosync` (FFT acoustic alignment).
         - `color_grade`: Routes directly to `veas-colorist` (LUT3D and grading).
+        - `creative_grade`: Routes directly to `veas-colorist` (reference histogram matching).
         - `sidechain_ducking`: Routes directly to `veas-soundengineer` (compressor ducking).
         - `kinetic_subtitles`: Routes directly to `veas-motion` (burn-in styling).
         - `run_qc`: Routes directly to `veas-qc-auditor` (Quality Control Quartet).
@@ -41,9 +43,13 @@ def evaluate_routing_predicates(handoff: HandoffBrief) -> str:
 
         If no specialized flag is enabled, falls back to `handoff.target_agent`.
     """
+    if handoff.analyze_reference:
+        return "veas-ingest"
     if handoff.audio_sync:
         return "veas-audiosync"
     if handoff.color_grade:
+        return "veas-colorist"
+    if handoff.creative_grade:
         return "veas-colorist"
     if handoff.sidechain_ducking:
         return "veas-soundengineer"
@@ -141,6 +147,9 @@ class CoordinatorStateMachine:
             vertical_reframe=self.handoff.vertical_reframe,
             run_qc=self.handoff.run_qc,
             remediation=self.handoff.remediation,
+            analyze_reference=self.handoff.analyze_reference,
+            creative_grade=self.handoff.creative_grade,
+            reference_video_path=self.handoff.reference_video_path,
         )
         self.save()
         return next_tier

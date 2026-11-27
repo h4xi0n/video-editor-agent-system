@@ -147,6 +147,37 @@ chmod +x install.sh
 ./install.sh
 ```
 
+### Creative Intelligence Extras
+To enable reference video analysis, beat-synced pacing, and color/subtitle style transfer (`scenedetect[opencv]`, `librosa`, `scikit-image`, `scikit-learn`):
+
+```bash
+pip install -e ".[creative]"
+```
+
+---
+
+## Creative Intelligence Layer (`veas/creative/`)
+
+VEAS includes a modular **Creative Intelligence Layer** for reference-driven filmmaking. Supplying a reference clip allows VEAS to extract its visual rhythm, acoustic cadence, color language, and motion grammar, and translate them into deterministic Pydantic v2 profiles (`veas/models/creative.py`):
+
+- **`ReferenceAnalyzer`** (`veas/creative/reference_analyzer.py`): Extracts shot boundaries, k-means dominant color palettes (hex + CIELAB), `librosa` audio fingerprints (BPM, beat onsets, spectral centroid, ZCR, energy envelope, tempo stability), and FFmpeg `mestimate` motion profiles (`static`, `gentle`, `dynamic`, `frantic`) into a `ReferenceAnalysis`.
+- **`PacingEngine`** (`veas/creative/pacing_engine.py`): Generates a beat-aligned `PacingMap` with `PacingSegment` cut points and normalized energy levels from a `ReferenceAnalysis`.
+- **`StyleTransfer`** (`veas/creative/style_transfer.py`): Derives a `ColorGradeProfile` (matching one of 8 cinematic mood profiles) and a `SubtitleStyleProfile` (`word-reveal`, `fade`, `kinetic-bounce`, `typewriter`, or `none`) from reference palette, audio, and motion characteristics.
+- **`creative_director_ext`** (`veas/creative/creative_director_ext.py`): Provides `SHOT_TYPE_SEQUENCES`, `EMOTIONAL_ARC_PROMPTS`, `CINEMATOGRAPHIC_PRINCIPLES`, `build_director_prompt()`, and `build_shot_rhythm_instruction()` for director prompt enrichment.
+
+### 8 Cinematic Mood Profiles
+
+| Mood | LUT | Characteristics |
+|:---|:---|:---|
+| `golden-hour` | `golden_hour.cube` | Warm, bright highlights and lifted golden midtones |
+| `neon-noir` | `neon_noir.cube` | Deep cool shadows, high contrast, saturated neon highlights |
+| `desaturated-drama` | `desaturated_drama.cube` | Muted saturation with elevated contrast |
+| `vibrant-pop` | `vibrant_pop.cube` | High saturation and lively midtones for high-BPM edits |
+| `cool-tech` | `cool_tech.cube` | Crisp blue-tinted midtones/highlights with controlled saturation |
+| `warm-analog` | `warm_analog.cube` | Softened contrast with warm filmic shadows and midtones |
+| `cool-blue` | `cool_blue.cube` | Cool blue cast with lower saturation |
+| `neutral` | `neutral.cube` | Unmodified baseline color balance |
+
 ---
 
 ## CLI Usage
@@ -159,13 +190,20 @@ veas init
 # 2. Inspect media container and streams
 veas probe assets/raw_take.mp4
 
-# 3. Assemble complete video project with natural language prompt
+# 3. Analyze a reference video for pacing, color, and motion fingerprints
+veas analyze-reference assets/reference.mp4 --output json --style-profile --task-id CREA-01
+# Options:
+#   --output, -o [json|yaml]   Output serialization format (default: json)
+#   --style-profile            Also derive and emit CreativeStyleProfile (color grade + subtitle style)
+#   --task-id, -t TEXT         Task ID used to scope output files in .veas/context/creative/ (default: VEAS-01)
+
+# 4. Assemble complete video project with natural language prompt
 veas assemble "Create a tutorial cut: remove dead air, sync studio mic, apply filmic grade, export 16:9 and 9:16"
 
-# 4. Run standalone Quality Control Quartet audit
+# 5. Run standalone Quality Control Quartet audit
 veas qc dist/master.mp4
 
-# 5. Check workspace workflow status
+# 6. Check workspace workflow status
 veas status
 ```
 
