@@ -130,6 +130,37 @@ class EffectsEngine:
 
         return EffectsPlan(task_id=task_id, enabled=True, directives=directives)
 
+    def build_screen_blend_chain(
+        self,
+        *,
+        pad_prefix: str,
+        sigma: float,
+        opacity: float,
+        luma_threshold: Optional[int] = 200,
+        warmth: Optional[float] = None,
+        enable_expr: Optional[str] = None,
+    ) -> str:
+        """Build a shared split -> highlight/blur -> screen-blend filter chain."""
+        proc_stages: List[str] = []
+        if luma_threshold is not None:
+            proc_stages.append(f"lutyuv=y='if(gt(val,{luma_threshold}),val,0)'")
+        proc_stages.append(f"gblur=sigma={sigma:.1f}")
+        if warmth is not None and abs(warmth) > 1e-4:
+            rs = max(-1.0, min(1.0, warmth * 0.35))
+            gs = max(-1.0, min(1.0, warmth * 0.12))
+            bs = max(-1.0, min(1.0, -warmth * 0.30))
+            proc_stages.append(f"colorbalance=rs={rs:.2f}:gs={gs:.2f}:bs={bs:.2f}")
+
+        blend_expr = f"blend=all_mode=screen:all_opacity={opacity:.2f}"
+        if enable_expr:
+            blend_expr += f":enable='{enable_expr}'"
+
+        return (
+            f"split[{pad_prefix}_base][{pad_prefix}_src];"
+            f"[{pad_prefix}_src]{','.join(proc_stages)}[{pad_prefix}_blur];"
+            f"[{pad_prefix}_base][{pad_prefix}_blur]{blend_expr}"
+        )
+
     def build_effect_filter(
         self,
         directive: EffectDirective,
@@ -157,12 +188,11 @@ class EffectsEngine:
         if name == "halation_glow":
             sigma = 6.0 + 12.0 * intensity
             opacity = 0.15 + 0.40 * intensity
-            return (
-                f"split[{pad_prefix}_base][{pad_prefix}_src];"
-                f"[{pad_prefix}_src]lutyuv=y='if(gt(val,200),val,0)',"
-                f"gblur=sigma={sigma:.1f}[{pad_prefix}_blur];"
-                f"[{pad_prefix}_base][{pad_prefix}_blur]"
-                f"blend=all_mode=screen:all_opacity={opacity:.2f}"
+            return self.build_screen_blend_chain(
+                pad_prefix=pad_prefix,
+                sigma=sigma,
+                opacity=opacity,
+                luma_threshold=200,
             )
 
         if name == "cinemascope":

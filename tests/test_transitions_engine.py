@@ -129,3 +129,45 @@ def test_transition_plan_model_frozen_and_opt_in_validator():
     plan = TransitionPlan(enabled=False, effective_duration_sec=5.0)
     with pytest.raises(ValidationError):
         plan.enabled = True  # type: ignore[misc]
+
+
+def test_transitions_flare_leak_and_opt_in_sfx():
+    """VEAS-03 #2 & Edge #1: Opt-in SFX/flare gating, flare_leak FlareSpec, and empty/single-clip edge."""
+    engine = TransitionsEngine()
+    segs = _make_segments([3.0, 3.0, 3.0])
+
+    # Disabled gate ignores sfx_enabled
+    off_plan = engine.plan_transitions(segs, enabled=False, sfx_enabled=True, preset="flare_leak")
+    assert off_plan.enabled is False
+    assert off_plan.directives == []
+
+    # Single-clip gate with sfx_enabled=True
+    single_plan = engine.plan_transitions(_make_segments([3.0]), enabled=True, sfx_enabled=True)
+    assert single_plan.enabled is False
+    assert single_plan.directives == []
+
+    # Enabled without sfx_enabled keeps sfx=None
+    plain_plan = engine.plan_transitions(segs, enabled=True, preset="dissolve")
+    assert all(d.sfx is None and d.flare is None for d in plain_plan.directives)
+
+    # flare_leak + sfx_enabled=True attaches FlareSpec and flare_shimmer TransitionSfxSpec
+    flare_plan = engine.plan_transitions(
+        segs,
+        enabled=True,
+        preset="flare_leak",
+        sfx_enabled=True,
+        sfx_gain_db=-4.0,
+    )
+    assert len(flare_plan.directives) == 2
+    for d in flare_plan.directives:
+        assert d.flare is not None
+        assert d.flare.mode == "procedural"
+        assert d.sfx is not None
+        assert d.sfx.preset == "flare_shimmer"
+        assert d.sfx.gain_db == -4.0
+
+    # Short clips clamp duration and sfx duration
+    short_plan = engine.plan_transitions(_make_segments([0.6, 0.6]), enabled=True, sfx_enabled=True, sfx_preset="whoosh_whip")
+    assert short_plan.directives[0].duration_sec <= 0.45 * 0.6 + 1e-6
+    assert short_plan.directives[0].sfx is not None
+    assert short_plan.directives[0].sfx.preset == "whoosh_whip"

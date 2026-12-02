@@ -173,3 +173,156 @@ def test_qc_orchestrator_full_run(tmp_path):
         assert report_file.exists()
         content = report_file.read_text(encoding="utf-8")
         assert f"QC Audit Report: {a_type.value.upper()}" in content
+
+
+def test_audit_transition_audio_pass_desync_collision_and_peak(monkeypatch, tmp_path):
+    """VEAS-03 #8 & Edge #3: Earshot transition audio QC validates sync <= 40ms, collisions, and true peak."""
+    import numpy as np
+
+    from veas.engine.qc.transition_audio import audit_transition_audio
+    from veas.models.creative import TransitionDirective, TransitionPlan, TransitionSfxSpec
+
+    sr = 16000
+    # Transition midpoint at 2.00s -> place synthetic impulse centered at 2.01s (10 ms error -> PASS)
+    waveform = np.zeros(sr * 4, dtype=np.float32)
+    center = int(2.01 * sr)
+    waveform[center - 80 : center + 80] = 0.5
+
+    monkeypatch.setattr(
+        "veas.engine.qc.transition_audio.extract_mono_waveform",
+        lambda *_a, **_kw: waveform,
+    )
+
+    plan = TransitionPlan(
+        task_id="QC-SFX-01",
+        enabled=True,
+        directives=[
+            TransitionDirective(
+                from_segment_id="seg_00",
+                to_segment_id="seg_01",
+                duration_sec=0.50,
+                offset_sec=1.75,  # midpoint = 2.00
+                sfx=TransitionSfxSpec(preset="whoosh_soft", peak_offset_sec=0.25, duration_sec=0.50),
+            )
+        ],
+        total_overlap_sec=0.5,
+        effective_duration_sec=5.5,
+    )
+
+    mock_loud_ok = "I: -14.0 LUFS\nTrue peak: -1.4 dBFS\nLRA: 4.5 LU"
+    rep_ok = audit_transition_audio(
+        tmp_path / "out.mp4",
+        "QC-SFX-01",
+        plan,
+        mock_loudness=mock_loud_ok,
+    )
+    assert rep_ok.status == AuditStatus.PASS
+    assert rep_ok.audit_type == AuditType.TRANSITION_AUDIO
+    assert rep_ok.measured_metrics["max_sync_error_ms"] <= 40.0
+    assert rep_ok.measured_metrics["collisions_count"] == 0
+
+    # Desync > 40 ms (impulse at 2.12s -> 120 ms error -> FAIL)
+    waveform_desync = np.zeros(sr * 4, dtype=np.float32)
+    bad_center = int(2.12 * sr)
+    waveform_desync[bad_center - 80 : bad_center + 80] = 0.5
+    monkeypatch.setattr(
+        "veas.engine.qc.transition_audio.extract_mono_waveform",
+        lambda *_a, **_kw: waveform_desync,
+    )
+    rep_desync = audit_transition_audio(
+        tmp_path / "out.mp4",
+        "QC-SFX-02",
+        plan,
+        mock_loudness=mock_loud_ok,
+    )
+    assert rep_desync.status == AuditStatus.FAIL
+    assert rep_desync.measured_metrics["max_sync_error_ms"] > 40.0
+
+    # True peak > -1.0 dBTP -> FAIL
+    monkeypatch.setattr(
+        "veas.engine.qc.transition_audio.extract_mono_waveform",
+        lambda *_a, **_kw: waveform,
+    )
+    rep_peak = audit_transition_audio(
+        tmp_path / "out.mp4",
+        "QC-SFX-03",
+        plan,
+        mock_loudness="I: -13.0 LUFS\nTrue peak: -0.3 dBFS\nLRA: 4.5 LU",
+    )
+    assert rep_peak.status == AuditStatus.FAIL
+
+    # Collision across overlapping back-to-back SFX windows -> FAIL
+    colliding_plan = TransitionPlan(
+        task_id="QC-SFX-04",
+        enabled=True,
+        directives=[
+            TransitionDirective(
+                from_segment_id="seg_00",
+                to_segment_id="seg_01",
+                duration_sec=0.40,
+                offset_sec=1.80,
+                sfx=TransitionSfxSpec(preset="whoosh_soft", peak_offset_sec=0.25, duration_sec=0.80),
+            ),
+            TransitionDirective(
+                from_segment_id="seg_01",
+                to_segment_id="seg_02",
+                duration_sec=0.40,
+                offset_sec=2.00,
+                sfx=TransitionSfxSpec(preset="whoosh_soft", peak_offset_sec=0.25, duration_sec=0.80),
+            ),
+        ],
+        total_overlap_sec=0.8,
+        effective_duration_sec=5.2,
+    )
+    rep_col = audit_transition_audio(
+        tmp_path / "out.mp4",
+        "QC-SFX-04",
+        colliding_plan,
+        mock_loudness=mock_loud_ok,
+    )
+    assert rep_col.status == AuditStatus.FAIL
+    assert rep_col.measured_metrics["collisions_count"] >= 1
+
+
+def test_run_qc_quartet_with_transition_plan(monkeypatch, tmp_path):
+    """VEAS-03 #9: run_qc_quartet appends TRANSITION_AUDIO only when transition_plan has active SFX."""
+    import numpy as np
+
+    from veas.models.creative import TransitionDirective, TransitionPlan, TransitionSfxSpec
+
+    waveform = np.zeros(16000 * 4, dtype=np.float32)
+    waveform[16000 * 2 - 40 : 16000 * 2 + 40] = 0.4
+    monkeypatch.setattr(
+        "veas.engine.qc.transition_audio.extract_mono_waveform",
+        lambda *_a, **_kw: waveform,
+    )
+
+    plan = TransitionPlan(
+        task_id="QC-QUARTET-SFX",
+        enabled=True,
+        directives=[
+            TransitionDirective(
+                from_segment_id="seg_00",
+                to_segment_id="seg_01",
+                duration_sec=0.50,
+                offset_sec=1.75,
+                sfx=TransitionSfxSpec(preset="whoosh_soft", peak_offset_sec=0.25, duration_sec=0.50),
+            )
+        ],
+        total_overlap_sec=0.5,
+        effective_duration_sec=5.5,
+    )
+
+    status, reports = run_qc_quartet(
+        tmp_path / "test.mp4",
+        task_id="QC-QUARTET-SFX",
+        qc_dir=tmp_path / "qc",
+        mock_avsync="pts_time:0.000",
+        mock_color="[Parsed_signalstats_0] YAVG:120 YMIN:16 YMAX:235",
+        mock_loudness="I: -14.0 LUFS\nTrue peak: -1.5 dBFS\nLRA: 5.0 LU",
+        mock_render={"has_moov_atom_at_start": True, "decode_errors_count": 0, "duration_delta_audio_video_ms": 2.0},
+        transition_plan=plan,
+    )
+    assert status == AuditStatus.PASS
+    assert len(reports) == 5
+    assert AuditType.TRANSITION_AUDIO in reports

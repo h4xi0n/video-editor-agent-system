@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Dict, List, Optional, Sequence
 
 from veas.models.creative import (
+    FlareSpec,
     TransitionDirective,
     TransitionPlan,
     TransitionPreset,
     TransitionPresetName,
+    TransitionSfxPresetName,
+    TransitionSfxSpec,
 )
 from veas.models.edl import VideoSegment
 
@@ -83,6 +87,13 @@ TRANSITION_PRESETS: Dict[TransitionPresetName, TransitionPreset] = {
         audio_curve="qsin",
         description="Smooth luminance crossfade",
     ),
+    "flare_leak": TransitionPreset(
+        name="flare_leak",
+        xfade_name="fade",
+        default_duration_sec=0.55,
+        audio_curve="qsin",
+        description="Optical light-leak flare crossfade",
+    ),
 }
 
 
@@ -104,9 +115,19 @@ class TransitionsEngine:
         duration_sec: Optional[float] = None,
         beat_times: Optional[Sequence[float]] = None,
         snap_tolerance_sec: float = 0.25,
+        sfx_enabled: bool = False,
+        sfx_preset: Optional[TransitionSfxPresetName] = None,
+        sfx_source_path: Optional[Path] = None,
+        sfx_gain_db: float = -6.0,
+        flare_asset_path: Optional[Path] = None,
         task_id: str = "VEAS-03",
     ) -> TransitionPlan:
-        """Compute an opt-in transition schedule between adjacent VideoSegments."""
+        """Compute an opt-in transition schedule between adjacent VideoSegments.
+
+        When `sfx_enabled` or a non-`none` `sfx_preset` is provided, each directive
+        receives a `TransitionSfxSpec` with a preset-appropriate `peak_offset_sec`.
+        When `preset == "flare_leak"`, a `FlareSpec` is attached as well.
+        """
         durations = [
             (seg.out_point_sec - seg.in_point_sec) / seg.speed_factor
             for seg in segments
@@ -160,6 +181,42 @@ class TransitionsEngine:
                             offset = snapped_offset
                             beat_snapped = True
 
+            flare_spec: Optional[FlareSpec] = None
+            if preset == "flare_leak":
+                flare_spec = FlareSpec(
+                    mode="overlay_asset" if flare_asset_path is not None else "procedural",
+                    asset_path=flare_asset_path,
+                )
+
+            sfx_spec: Optional[TransitionSfxSpec] = None
+            active_sfx = sfx_enabled or (sfx_preset is not None and sfx_preset != "none")
+            if active_sfx and sfx_preset != "none":
+                resolved_sfx_preset: TransitionSfxPresetName
+                if sfx_preset is not None:
+                    resolved_sfx_preset = sfx_preset
+                elif preset == "flare_leak":
+                    resolved_sfx_preset = "flare_shimmer"
+                elif preset == "whip_pan":
+                    resolved_sfx_preset = "whoosh_whip"
+                else:
+                    resolved_sfx_preset = "whoosh_soft"
+
+                sfx_dur = round(max(0.20, t_i), 3)
+                # Risers peak near the end of the sweep; sub impacts peak on the attack; whooshes/flares peak at midpoint
+                peak_off = round(sfx_dur * 0.5, 3)
+                if resolved_sfx_preset == "riser":
+                    peak_off = round(sfx_dur * 0.85, 3)
+                elif resolved_sfx_preset == "impact_sub":
+                    peak_off = round(min(0.08, sfx_dur * 0.2), 3)
+
+                sfx_spec = TransitionSfxSpec(
+                    preset=resolved_sfx_preset,
+                    source_path=sfx_source_path,
+                    peak_offset_sec=peak_off,
+                    gain_db=sfx_gain_db,
+                    duration_sec=sfx_dur,
+                )
+
             directives.append(
                 TransitionDirective(
                     from_segment_id=left_seg.segment_id,
@@ -169,6 +226,8 @@ class TransitionsEngine:
                     offset_sec=offset,
                     audio_curve=preset_def.audio_curve,
                     beat_snapped=beat_snapped,
+                    sfx=sfx_spec,
+                    flare=flare_spec,
                 )
             )
             prev_t = t_i

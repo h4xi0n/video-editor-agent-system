@@ -8,6 +8,8 @@ from veas.engine.qc.avsync import audit_avsync
 from veas.engine.qc.color import audit_color
 from veas.engine.qc.loudness import audit_loudness
 from veas.engine.qc.render import audit_render
+from veas.engine.qc.transition_audio import audit_transition_audio
+from veas.models.creative import TransitionPlan
 from veas.models.qc import AuditStatus, AuditType, QCAuditReport
 
 
@@ -49,8 +51,12 @@ def run_qc_quartet(
     mock_color: Optional[str] = None,
     mock_loudness: Optional[str] = None,
     mock_render: Optional[dict] = None,
+    transition_plan: Optional[TransitionPlan] = None,
 ) -> Tuple[AuditStatus, Dict[AuditType, QCAuditReport]]:
     """Dispatch the Quality Control Quartet across candidate media.
+
+    Runs AV Sync, Color Gamut, Loudness, and Render Integrity audits, plus the
+    optional Earshot-style transition audio audit when `transition_plan` has active SFX.
 
     Returns:
         (overall_status, dict_of_reports)
@@ -75,6 +81,20 @@ def run_qc_quartet(
     # 4. Render Integrity
     rep_render = audit_render(media_path, task_id, mock_data=mock_render)
     reports[AuditType.RENDER] = rep_render
+
+    # 5. Optional Earshot Transition Audio QC (when transition_plan has active SFX)
+    if (
+        transition_plan is not None
+        and transition_plan.enabled
+        and any(d.sfx is not None and d.sfx.preset != "none" for d in transition_plan.directives)
+    ):
+        rep_trans_audio = audit_transition_audio(
+            media_path,
+            task_id,
+            transition_plan,
+            mock_loudness=mock_loudness,
+        )
+        reports[AuditType.TRANSITION_AUDIO] = rep_trans_audio
 
     # Write individual reports to markdown files
     for audit_type, rep in reports.items():

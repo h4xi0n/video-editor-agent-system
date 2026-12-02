@@ -26,6 +26,7 @@ class AuditType(str, Enum):
     COLOR = "color"
     LOUDNESS = "loudness"
     RENDER = "render"
+    TRANSITION_AUDIO = "transition_audio"
 
 
 class AVSyncMetrics(BaseModel):
@@ -70,6 +71,19 @@ class RenderMetrics(BaseModel):
     has_moov_atom_at_start: bool
     decode_errors_count: int = 0
     duration_delta_audio_video_ms: float
+
+
+class TransitionAudioQCMetrics(BaseModel):
+    """Metrics for Earshot-style transition SFX synchronization, collision, and peak headroom."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    transitions_checked: int = Field(ge=0)
+    max_sync_error_ms: float = Field(ge=0.0)
+    sync_tolerance_ms: float = 40.0
+    collisions_count: int = Field(default=0, ge=0)
+    true_peak_dbtp: float
+    true_peak_max_dbtp: float = -1.0
 
 
 class QCAuditReport(BaseModel):

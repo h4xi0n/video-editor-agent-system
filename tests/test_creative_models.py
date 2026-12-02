@@ -266,3 +266,55 @@ class TestCreativeStyleProfile:
         names = {p.name for p in paths}
         assert "ReferenceAnalysis.schema.json" in names
         assert "CreativeStyleProfile.schema.json" in names
+
+
+def test_veas03_transition_sfx_and_flare_models():
+    """VEAS-03 #1 & Edge #8: TransitionSfxSpec, FlareSpec, TransitionDirective backward compat, and TransitionAudioQCMetrics."""
+    from veas.models.creative import FlareSpec, TransitionDirective, TransitionSfxSpec
+    from veas.models.qc import AuditType, TransitionAudioQCMetrics
+
+    d_default = TransitionDirective(
+        from_segment_id="seg_00",
+        to_segment_id="seg_01",
+        duration_sec=0.5,
+        offset_sec=1.5,
+    )
+    assert d_default.sfx is None
+    assert d_default.flare is None
+
+    sfx = TransitionSfxSpec(preset="whoosh_whip", peak_offset_sec=0.15, gain_db=-4.5, duration_sec=0.35)
+    flare = FlareSpec(mode="procedural", intensity=0.7, warmth=0.4)
+    d_flare = TransitionDirective(
+        from_segment_id="seg_00",
+        to_segment_id="seg_01",
+        preset="flare_leak",
+        duration_sec=0.55,
+        offset_sec=1.45,
+        sfx=sfx,
+        flare=flare,
+    )
+    assert d_flare.sfx == sfx
+    assert d_flare.flare == flare
+
+    with pytest.raises(ValidationError):
+        sfx.gain_db = 0.0  # type: ignore[misc]
+    with pytest.raises(ValidationError):
+        TransitionSfxSpec(preset="invalid_sfx")  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        TransitionSfxSpec(gain_db=20.0)
+    with pytest.raises(ValidationError):
+        FlareSpec(intensity=1.5)
+    with pytest.raises(ValidationError):
+        TransitionSfxSpec(preset="whoosh_soft", unknown_field=1)  # type: ignore[call-arg]
+
+    qc_metrics = TransitionAudioQCMetrics(
+        transitions_checked=2,
+        max_sync_error_ms=12.5,
+        collisions_count=0,
+        true_peak_dbtp=-1.8,
+    )
+    assert AuditType.TRANSITION_AUDIO.value == "transition_audio"
+    assert qc_metrics.sync_tolerance_ms == 40.0
+    assert qc_metrics.true_peak_max_dbtp == -1.0
+    with pytest.raises(ValidationError):
+        qc_metrics.collisions_count = 1  # type: ignore[misc]

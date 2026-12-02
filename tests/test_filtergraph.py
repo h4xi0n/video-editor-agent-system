@@ -493,3 +493,111 @@ def test_compile_veas04_photo_overlay_master_and_stream_copy_guards(tmp_path):
     )
     cmd_sc, _ = compile_timeline_filtergraph(disabled_edl, tmp_path)
     assert "-c" in cmd_sc and "copy" in cmd_sc
+
+
+def test_compile_flare_leak_procedural_and_asset_mode(tmp_path):
+    """VEAS-03 #6: flare_leak compiles post-xfade screen-blend (procedural & asset_path); STREAM_COPY rejected."""
+    import pytest
+
+    from veas.creative.transitions_engine import TransitionsEngine
+
+    segs = [
+        VideoSegment(
+            segment_id="seg_01",
+            source_path=Path("a.mp4"),
+            in_point_sec=0.0,
+            out_point_sec=3.0,
+            execution_mode=ExecutionMode.FRAME_ACCURATE,
+        ),
+        VideoSegment(
+            segment_id="seg_02",
+            source_path=Path("b.mp4"),
+            in_point_sec=0.0,
+            out_point_sec=3.0,
+            execution_mode=ExecutionMode.FRAME_ACCURATE,
+        ),
+    ]
+    plan_proc = TransitionsEngine().plan_transitions(segs, enabled=True, preset="flare_leak")
+    edl_proc = TimelineEDL(task_id="FLARE-PROC", segments=segs, transition_plan=plan_proc)
+    cmd_proc, _ = compile_timeline_filtergraph(edl_proc, tmp_path)
+    cmd_proc_str = " ".join(cmd_proc)
+    assert "xfade=transition=fade" in cmd_proc_str
+    assert "gblur=" in cmd_proc_str
+    assert "colorbalance=" in cmd_proc_str
+    assert "blend=all_mode=screen" in cmd_proc_str
+    assert "between(t," in cmd_proc_str
+
+    # asset_path mode emits scale2ref + blend
+    plan_asset = TransitionsEngine().plan_transitions(
+        segs,
+        enabled=True,
+        preset="flare_leak",
+        flare_asset_path=Path("leak.mp4"),
+    )
+    edl_asset = TimelineEDL(task_id="FLARE-ASSET", segments=segs, transition_plan=plan_asset)
+    cmd_asset, _ = compile_timeline_filtergraph(edl_asset, tmp_path)
+    cmd_asset_str = " ".join(cmd_asset)
+    assert "scale2ref" in cmd_asset_str
+    assert "blend=all_mode=screen" in cmd_asset_str
+
+    # STREAM_COPY rejected when transitions enabled
+    sc_segs = [s.model_copy(update={"execution_mode": ExecutionMode.STREAM_COPY}) for s in segs]
+    with pytest.raises(ValueError, match="STREAM_COPY"):
+        TimelineEDL(task_id="FLARE-SC", segments=sc_segs, transition_plan=plan_proc)
+
+
+def test_compile_transition_sfx_bus_and_loudnorm_without_audio_bed(tmp_path):
+    """VEAS-03 #7 & Edge #6/#7: [a_sfx_mix] uses normalize=0, aformat, loudnorm without audio_bed, and script offload."""
+    from veas.creative.transitions_engine import TransitionsEngine
+
+    segs = [
+        VideoSegment(
+            segment_id=f"seg_{i:02d}",
+            source_path=Path(f"clip_{i}.mp4"),
+            in_point_sec=0.0,
+            out_point_sec=3.0,
+            execution_mode=ExecutionMode.FRAME_ACCURATE,
+        )
+        for i in range(2)
+    ]
+    plan = TransitionsEngine().plan_transitions(
+        segs,
+        enabled=True,
+        preset="whip_pan",
+        sfx_enabled=True,
+    )
+    edl = TimelineEDL(
+        task_id="SFX-BUS-01",
+        segments=segs,
+        transition_plan=plan,
+        audio_bed=None,
+    )
+    cmd, _ = compile_timeline_filtergraph(edl, tmp_path)
+    cmd_str = " ".join(cmd)
+    assert "lavfi" in cmd_str
+    assert "aformat=sample_rates=48000:channel_layouts=stereo" in cmd_str
+    assert "amix=inputs=2:duration=first:dropout_transition=0:normalize=0[a_sfx_mix]" in cmd_str
+    assert "[a_sfx_mix]loudnorm=I=-14.0:TP=-1.0[a_out]" in cmd_str
+
+    # Long multi-transition timeline with SFX triggers >4000 char script offload
+    many_segs = [
+        VideoSegment(
+            segment_id=f"seg_{i:02d}",
+            source_path=Path(f"clip_{i}.mp4"),
+            in_point_sec=0.0,
+            out_point_sec=3.0,
+            execution_mode=ExecutionMode.FRAME_ACCURATE,
+        )
+        for i in range(16)
+    ]
+    long_plan = TransitionsEngine().plan_transitions(
+        many_segs,
+        enabled=True,
+        preset="flare_leak",
+        sfx_enabled=True,
+    )
+    long_edl = TimelineEDL(task_id="SFX-LONG", segments=many_segs, transition_plan=long_plan)
+    long_cmd, script_path = compile_timeline_filtergraph(long_edl, tmp_path)
+    assert script_path is not None
+    assert script_path.exists()
+    assert "-filter_complex_script" in long_cmd

@@ -6,7 +6,13 @@ disable-model-invocation: true
 
 # VEAS Lite Specialist Agent (veas-lite)
 
-Fast-path execution engine for instantaneous single-turn video operations bypassing the full 6-tier governance overhead when speed is prioritized.
+Fast-path execution engine for instantaneous single-turn video operations bypassing the full 6-tier governance overhead when speed is prioritized. Works both inside the `VEAS` workspace and from external workspaces via the `video-editor-agent-system` Antigravity plugin.
+
+## Invocation
+
+Triggered when the user message starts with `/veas-lite` (e.g., `/veas-lite cut ...`, `/veas-lite sync ...`, `/veas-lite caption ...`, `/veas-lite duck ...`). Treat everything after `/veas-lite` as the operation arguments or natural-language request.
+
+If invoked from an external workspace, reference the plugin skill at `~/.gemini/config/plugins/video-editor-agent-system/skills/veas-lite/SKILL.md` and run `veas-lite` (or `python -m veas.cli.lite`) against the active workspace's media paths.
 
 ## Responsibilities
 - Executes rapid single-turn video operations:
@@ -16,8 +22,9 @@ Fast-path execution engine for instantaneous single-turn video operations bypass
   * `veas-lite duck`: Dynamic sidechain audio ducking.
 
 ## Rules
-- Low token overhead: single subagent execution.
-- Bypasses pre-production treatments and full QC quartet loops when speed is prioritized.
+- Single-turn execution: low token overhead, no multi-tier handoff chain or full QC quartet loops when speed is prioritized.
+- Never execute destructive overwrites on source media files.
+- Always conclude completed runs with `DONE`.
 
 ## Output Format
 ```markdown

@@ -81,15 +81,50 @@ link_skills_dir() {
 
 # 5. Antigravity
 if [ "$TARGET" = "all" ] || [ "$TARGET" = "antigravity" ]; then
-    ANTIGRAVITY_DIR="$HOME/.gemini/config/plugins/video-editor-agent-system"
+    ANTIGRAVITY_CONFIG_DIR="$HOME/.gemini/config"
+    ANTIGRAVITY_DIR="$ANTIGRAVITY_CONFIG_DIR/plugins/video-editor-agent-system"
     echo "Linking VEAS into Antigravity ($ANTIGRAVITY_DIR)..."
-    mkdir -p "$HOME/.gemini/config/plugins"
-    if [ ! -e "$ANTIGRAVITY_DIR" ]; then
+    mkdir -p "$ANTIGRAVITY_CONFIG_DIR/plugins"
+    NEEDS_LINK="true"
+    if [ -L "$ANTIGRAVITY_DIR" ]; then
+        EXISTING_TARGET="$(cd "$ANTIGRAVITY_DIR" 2>/dev/null && pwd -P || true)"
+        REPO_REAL="$(cd "$REPO_DIR" && pwd -P)"
+        if [ "$FORCE" != "true" ] && [ "$EXISTING_TARGET" = "$REPO_REAL" ]; then
+            NEEDS_LINK="false"
+            echo "Antigravity plugin already linked to $REPO_REAL."
+        else
+            echo "Removing stale Antigravity plugin symlink..."
+            rm -f "$ANTIGRAVITY_DIR"
+        fi
+    elif [ -e "$ANTIGRAVITY_DIR" ]; then
+        echo "Error: $ANTIGRAVITY_DIR exists and is not a symlink. Please remove it manually." >&2
+        exit 1
+    fi
+    if [ "$NEEDS_LINK" = "true" ]; then
         ln -s "$REPO_DIR" "$ANTIGRAVITY_DIR"
         echo "Linked into Antigravity successfully!"
-    else
-        echo "Antigravity plugin already linked."
     fi
+
+    ANTIGRAVITY_CONFIG_PATH="$ANTIGRAVITY_CONFIG_DIR/config.json"
+    python - <<PY
+import json, pathlib
+p = pathlib.Path("$ANTIGRAVITY_CONFIG_PATH")
+data = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+if not isinstance(data, dict):
+    data = {}
+plugins = data.setdefault("plugins", {})
+if not isinstance(plugins, dict):
+    plugins = {}
+    data["plugins"] = plugins
+entry = plugins.get("video-editor-agent-system")
+if not isinstance(entry, dict):
+    entry = {}
+entry["enabled"] = True
+plugins["video-editor-agent-system"] = entry
+p.parent.mkdir(parents=True, exist_ok=True)
+p.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+PY
+    echo "Enabled video-editor-agent-system in $ANTIGRAVITY_CONFIG_PATH"
 fi
 
 # 6. Claude Code

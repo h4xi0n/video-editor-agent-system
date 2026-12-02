@@ -385,3 +385,75 @@ def test_veas_master_plan_cli(tmp_path):
     assert parsed["preset"] == "prores_hq"
     assert parsed["passed"] is True
     assert out_file.exists()
+
+
+def test_veas_plan_transitions_sfx_and_fetch_sfx_cli(monkeypatch, tmp_path):
+    """VEAS-03 #10: CliRunner tests plan-transitions --sfx/--flare-asset and fetch-sfx."""
+    from veas.creative.sfx_fetcher import OpenverseSfxError, OpenverseSfxResult
+
+    clip_a = tmp_path / "a.mp4"
+    clip_b = tmp_path / "b.mp4"
+    leak = tmp_path / "leak.mp4"
+    clip_a.write_bytes(b"")
+    clip_b.write_bytes(b"")
+    leak.write_bytes(b"")
+    monkeypatch.setattr(
+        "veas.creative.crop_analyzer.CropAnalyzer._probe_dimensions",
+        lambda self, _p: (1920, 1080, 4.0),
+    )
+
+    runner = CliRunner()
+    res = runner.invoke(
+        main_cli,
+        [
+            "plan-transitions",
+            str(clip_a),
+            str(clip_b),
+            "--enabled",
+            "--preset",
+            "flare_leak",
+            "--sfx",
+            "--sfx-preset",
+            "flare_shimmer",
+            "--sfx-gain-db",
+            "-4.5",
+            "--flare-asset",
+            str(leak),
+            "--json",
+        ],
+    )
+    assert res.exit_code == 0
+    parsed = json.loads(res.output)
+    assert parsed["enabled"] is True
+    assert parsed["directives"][0]["flare"]["mode"] == "overlay_asset"
+    assert parsed["directives"][0]["sfx"]["preset"] == "flare_shimmer"
+    assert parsed["directives"][0]["sfx"]["gain_db"] == -4.5
+
+    # Mocked fetch-sfx success
+    fake_path = tmp_path / "whoosh_1.wav"
+    fake_path.write_bytes(b"RIFF")
+    monkeypatch.setattr(
+        "veas.creative.sfx_fetcher.OpenverseSfxClient.fetch_to_cache",
+        lambda self, query, cache_dir=None: OpenverseSfxResult(
+            id="1",
+            title="Whoosh",
+            license="cc0",
+            url="https://example.com/w.wav",
+            local_path=fake_path,
+        ),
+    )
+    fetch_ok = runner.invoke(
+        main_cli,
+        ["fetch-sfx", "whoosh", "--cache-dir", str(tmp_path), "--json"],
+    )
+    assert fetch_ok.exit_code == 0
+    assert json.loads(fetch_ok.output)["license"] == "cc0"
+
+    # Mocked fetch-sfx HTTP error -> non-zero exit
+    def raise_err(*_a, **_kw):
+        raise OpenverseSfxError("HTTP 429 rate limited")
+
+    monkeypatch.setattr("veas.creative.sfx_fetcher.OpenverseSfxClient.fetch_to_cache", raise_err)
+    fetch_err = runner.invoke(main_cli, ["fetch-sfx", "whoosh", "--cache-dir", str(tmp_path)])
+    assert fetch_err.exit_code != 0
+    assert "429" in fetch_err.output

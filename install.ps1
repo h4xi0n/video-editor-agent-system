@@ -54,17 +54,57 @@ function Link-SkillsDirectory {
 
 # 5. Antigravity
 if ($Target -eq "all" -or $Target -eq "antigravity") {
-    $antigravityPluginDir = Join-Path $env:USERPROFILE ".gemini\config\plugins\video-editor-agent-system"
+    $antigravityConfigDir = Join-Path $env:USERPROFILE ".gemini\config"
+    $antigravityPluginDir = Join-Path $antigravityConfigDir "plugins\video-editor-agent-system"
     Write-Host "Linking VEAS into Antigravity plugins ($antigravityPluginDir)..." -ForegroundColor Yellow
     if (-not (Test-Path (Split-Path $antigravityPluginDir))) {
         New-Item -ItemType Directory -Path (Split-Path $antigravityPluginDir) -Force | Out-Null
     }
-    if (-not (Test-Path $antigravityPluginDir)) {
+    $needsLink = $true
+    if (Test-Path $antigravityPluginDir) {
+        $item = Get-Item $antigravityPluginDir -Force
+        $isReparse = ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0
+        $existingTarget = if ($isReparse -and $item.Target) {
+            ($item.Target | Select-Object -First 1).TrimEnd('\')
+        } else {
+            ""
+        }
+        $normalizedCurrent = $currentDir.TrimEnd('\')
+        if (-not $Force -and $isReparse -and ($existingTarget -ieq $normalizedCurrent)) {
+            $needsLink = $false
+            Write-Host "Antigravity plugin already linked to $currentDir." -ForegroundColor Green
+        } elseif ($isReparse) {
+            Write-Host "Removing stale Antigravity plugin link ($existingTarget)..." -ForegroundColor Yellow
+            cmd /c rmdir "$antigravityPluginDir"
+        } else {
+            throw "Existing path at $antigravityPluginDir is not a junction/symlink. Please remove it manually before linking."
+        }
+    }
+    if ($needsLink) {
         cmd /c mklink /J "$antigravityPluginDir" "$currentDir"
         Write-Host "Linked into Antigravity successfully!" -ForegroundColor Green
-    } else {
-        Write-Host "Antigravity plugin already linked." -ForegroundColor Green
     }
+
+    $antigravityConfigPath = Join-Path $antigravityConfigDir "config.json"
+    & $venvPython -c @"
+import json, pathlib
+p = pathlib.Path(r'''$antigravityConfigPath''')
+data = json.loads(p.read_text(encoding='utf-8')) if p.exists() else {}
+if not isinstance(data, dict):
+    data = {}
+plugins = data.setdefault('plugins', {})
+if not isinstance(plugins, dict):
+    plugins = {}
+    data['plugins'] = plugins
+entry = plugins.get('video-editor-agent-system')
+if not isinstance(entry, dict):
+    entry = {}
+entry['enabled'] = True
+plugins['video-editor-agent-system'] = entry
+p.parent.mkdir(parents=True, exist_ok=True)
+p.write_text(json.dumps(data, indent=2) + '\n', encoding='utf-8')
+"@
+    Write-Host "Enabled video-editor-agent-system in $antigravityConfigPath" -ForegroundColor Green
 }
 
 # 6. Claude Code

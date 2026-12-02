@@ -12,6 +12,7 @@ description: Tier 5 Quality Control Quartet orchestrator and broadcast complianc
   2. `color`: Checks luminance clipping ($\le 0.5\%$) via `signalstats`.
   3. `loudness`: Checks EBU R128 compliance ($-14\text{ LUFS} \pm 0.5$, $TP \le -1.0\text{ dBTP}$).
   4. `render`: Checks container integrity, faststart MOOV atom, and decode errors.
+  5. `transition_audio` (`TRANSITION_AUDIO`, Earshot QC when transition SFX active): Verifies transition SFX peak sync ($\le 40.0\text{ ms}$ of midpoint), zero window collisions, and $TP \le -1.0\text{ dBTP}$.
 - Generates structured audit reports in `.veas/context/qc/`.
 - Determines aggregated audit status (`PASS`, `WARNING`, `FAIL`).
 

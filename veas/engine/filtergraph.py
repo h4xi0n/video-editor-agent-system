@@ -6,6 +6,7 @@ from typing import List, Optional, Tuple
 from veas.creative.effects_engine import EffectsEngine
 from veas.creative.overlay_engine import OverlayEngine
 from veas.creative.photo_engine import PhotoToVideoEngine
+from veas.creative.sfx_engine import SfxEngine
 from veas.creative.transitions_engine import TransitionsEngine
 from veas.models.creative import CropAnalysisResult
 from veas.models.edl import ExecutionMode, TimelineEDL
@@ -47,8 +48,8 @@ def compile_timeline_filtergraph(
         2. Frame-Accurate Filtergraph Assembly:
            When aesthetic filters or custom segment speed factors are present, the compiler
            builds a complex multi-stage filtergraph:
-           - Video: `trim`, `setpts`, and concatenation into `[vconcat]`.
-           - Audio: `atrim`, `asetpts`, `atempo`, and concatenation into `[aconcat]`.
+           - Video: `trim`, `setpts`, and concatenation into `[vconcat]` (plus optional `xfade` and `flare_leak` screen-blend).
+           - Audio: `atrim`, `asetpts`, `atempo`, and concatenation into `[aconcat]` (plus optional `acrossfade` and transition SFX `amix` bus).
            - Color Grade: `eq` (contrast, brightness, saturation) and `lut3d` (3D LUT file).
            - Subtitles: `subtitles` filter with SSA force_style styling parameters.
            - Audio Bed Ducking: `volume` attenuation, `sidechaincompress` dynamic ducking,
@@ -282,6 +283,38 @@ def compile_timeline_filtergraph(
 
     curr_v = "[vconcat]"
 
+    # Post-xfade optical flare_leak transitions (strictly opt-in per directive.flare)
+    if has_transitions and edl.transition_plan:
+        flare_fx = effects_engine or EffectsEngine()
+        for f_idx, directive in enumerate(edl.transition_plan.directives):
+            if directive.flare is None:
+                continue
+            start_t = directive.offset_sec
+            end_t = directive.offset_sec + directive.duration_sec
+            enable_expr = f"between(t,{start_t:.3f},{end_t:.3f})"
+            opacity = 0.25 + 0.55 * directive.flare.intensity
+            out_pad = f"[vflare_{f_idx}]"
+            if directive.flare.asset_path is not None:
+                flare_in_idx = len(input_specs)
+                input_specs.append(["-i", str(directive.flare.asset_path)])
+                filter_chains.append(
+                    f"[{flare_in_idx}:v]setpts=PTS-STARTPTS+{start_t:.3f}/TB[fl_pts_{f_idx}];"
+                    f"[fl_pts_{f_idx}]{curr_v}scale2ref[fl_sc_{f_idx}][fl_base_{f_idx}];"
+                    f"[fl_base_{f_idx}][fl_sc_{f_idx}]"
+                    f"blend=all_mode=screen:all_opacity={opacity:.2f}:enable='{enable_expr}'{out_pad}"
+                )
+            else:
+                flare_chain = flare_fx.build_screen_blend_chain(
+                    pad_prefix=f"fl_{f_idx}",
+                    sigma=8.0 + 24.0 * directive.flare.intensity,
+                    opacity=opacity,
+                    luma_threshold=180,
+                    warmth=directive.flare.warmth,
+                    enable_expr=enable_expr,
+                )
+                filter_chains.append(f"{curr_v}{flare_chain}{out_pad}")
+            curr_v = out_pad
+
     # Color grading
     if edl.color_grade:
         cg = edl.color_grade
@@ -355,23 +388,65 @@ def compile_timeline_filtergraph(
         )
         curr_v = "[vmaster]"
 
-    # Audio bed & Sidechain ducking
+    # Transition SFX bus (mixed onto [aconcat] with normalize=0 to preserve base audio gain)
     curr_a = "[aconcat]"
+    sfx_directives = (
+        [
+            d
+            for d in edl.transition_plan.directives
+            if d.sfx is not None and d.sfx.preset != "none"
+        ]
+        if has_transitions and edl.transition_plan
+        else []
+    )
+    if sfx_directives:
+        sfx_engine = SfxEngine()
+        sfx_pads: List[str] = []
+        for s_idx, directive in enumerate(sfx_directives):
+            assert directive.sfx is not None
+            sfx_in_idx = len(input_specs)
+            if directive.sfx.source_path is not None:
+                input_specs.append(["-i", str(directive.sfx.source_path)])
+            else:
+                input_specs.append(
+                    sfx_engine.build_lavfi_input_args(
+                        directive.sfx,
+                        sample_rate=edl.audio_sample_rate,
+                    )
+                )
+            sfx_label = f"sfx_{s_idx}"
+            filter_chains.append(
+                sfx_engine.build_sfx_filter_chain(
+                    directive,
+                    sfx_in_idx,
+                    sfx_label,
+                    sample_rate=edl.audio_sample_rate,
+                )
+            )
+            sfx_pads.append(sfx_label)
+
+        mix_inputs = curr_a + "".join(f"[{p}]" for p in sfx_pads)
+        filter_chains.append(
+            f"{mix_inputs}amix=inputs={1 + len(sfx_pads)}:duration=first:dropout_transition=0:normalize=0[a_sfx_mix]"
+        )
+        curr_a = "[a_sfx_mix]"
+
+    # Audio bed & Sidechain ducking
     if edl.audio_bed:
         bed = edl.audio_bed
         filter_chains.append(f"[{music_idx}:a]volume={bed.base_volume_db:.1f}dB[m_att]")
 
         if bed.ducking_enabled:
             filter_chains.append(
-                f"[m_att][aconcat]sidechaincompress="
+                f"[m_att]{curr_a}sidechaincompress="
                 f"threshold=0.125:ratio=4:attack={bed.ducking_attack_ms}:release={bed.ducking_release_ms}:makeup=1[m_duck]"
             )
             filter_chains.append(
-                "[aconcat][m_duck]amix=inputs=2:duration=first:dropout_transition=2[a_mix]"
+                f"{curr_a}[m_duck]amix=inputs=2:duration=first:dropout_transition=2[a_mix]"
             )
         else:
             filter_chains.append(
-                "[aconcat][m_att]amix=inputs=2:duration=first:dropout_transition=2[a_mix]"
+                f"{curr_a}[m_att]amix=inputs=2:duration=first:dropout_transition=2[a_mix]"
             )
 
         if has_master and edl.production_master_plan and edl.production_master_plan.audio_filter_chain:
@@ -380,6 +455,11 @@ def compile_timeline_filtergraph(
         else:
             filter_chains.append("[a_mix]loudnorm=I=-14.0:TP=-1.0[a_out]")
             curr_a = "[a_out]"
+    elif sfx_directives and not (
+        has_master and edl.production_master_plan and edl.production_master_plan.audio_filter_chain
+    ):
+        filter_chains.append(f"{curr_a}loudnorm=I=-14.0:TP=-1.0[a_out]")
+        curr_a = "[a_out]"
 
     # Production Master audio finishing (highpass + loudnorm + alimiter)
     if has_master and edl.production_master_plan and edl.production_master_plan.audio_filter_chain:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from typing import Dict, List, Literal, Optional, Tuple, Union
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -522,6 +523,16 @@ TransitionPresetName = Literal[
     "radial",
     "whip_pan",
     "luma_fade",
+    "flare_leak",
+]
+
+TransitionSfxPresetName = Literal[
+    "none",
+    "whoosh_soft",
+    "whoosh_whip",
+    "riser",
+    "impact_sub",
+    "flare_shimmer",
 ]
 
 AcrossfadeCurve = Literal["tri", "qsin", "esin", "exp", "log", "nofade"]
@@ -550,6 +561,29 @@ class TransitionPreset(BaseModel):
     description: str = Field(min_length=1)
 
 
+class TransitionSfxSpec(BaseModel):
+    """Opt-in sound effect specification attached to a TransitionDirective."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    preset: TransitionSfxPresetName = "whoosh_soft"
+    source_path: Optional[Path] = None
+    peak_offset_sec: float = Field(default=0.25, ge=0.0, le=5.0)
+    gain_db: float = Field(default=-6.0, ge=-30.0, le=6.0)
+    duration_sec: float = Field(default=0.50, gt=0.0, le=5.0)
+
+
+class FlareSpec(BaseModel):
+    """Opt-in optical light-leak / flare specification for a TransitionDirective."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    mode: Literal["procedural", "overlay_asset"] = "procedural"
+    intensity: float = Field(default=0.6, ge=0.0, le=1.0)
+    warmth: float = Field(default=0.5, ge=-1.0, le=1.0)
+    asset_path: Optional[Path] = None
+
+
 class TransitionDirective(BaseModel):
     """A single planned transition between two adjacent timeline segments."""
 
@@ -562,6 +596,8 @@ class TransitionDirective(BaseModel):
     offset_sec: float = Field(..., ge=0.0, description="FFmpeg xfade offset in seconds")
     audio_curve: AcrossfadeCurve = "tri"
     beat_snapped: bool = False
+    sfx: Optional[TransitionSfxSpec] = None
+    flare: Optional[FlareSpec] = None
 
 
 class TransitionPlan(BaseModel):

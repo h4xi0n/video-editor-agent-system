@@ -404,6 +404,16 @@ def build_storyline(
 @click.option("--preset", default="dissolve", show_default=True, help="Curated xfade preset name.")
 @click.option("--duration", type=float, default=None, help="Optional transition duration in seconds.")
 @click.option("--beats", type=click.Path(exists=True), default=None, help="Optional JSON file with beat timestamps.")
+@click.option("--sfx/--no-sfx", default=False, show_default=True, help="Opt-in transition SFX synthesis/mixing.")
+@click.option(
+    "--sfx-preset",
+    type=click.Choice(["none", "whoosh_soft", "whoosh_whip", "riser", "impact_sub", "flare_shimmer"]),
+    default=None,
+    help="Optional transition SFX preset.",
+)
+@click.option("--sfx-path", type=click.Path(exists=True), default=None, help="Optional local SFX audio file.")
+@click.option("--sfx-gain-db", type=float, default=-6.0, show_default=True, help="Transition SFX gain in dB.")
+@click.option("--flare-asset", type=click.Path(exists=True), default=None, help="Optional light-leak overlay clip for flare_leak.")
 @click.option("--json", "as_json", is_flag=True, default=False, help="Emit raw TransitionPlan JSON to stdout.")
 @click.option("--output", "-o", type=click.Path(), default=None, help="Optional file path to write TransitionPlan JSON.")
 @click.option("--task-id", "-t", default="VEAS-03", show_default=True)
@@ -413,6 +423,11 @@ def plan_transitions(
     preset: str,
     duration: float | None,
     beats: str | None,
+    sfx: bool,
+    sfx_preset: str | None,
+    sfx_path: str | None,
+    sfx_gain_db: float,
+    flare_asset: str | None,
     as_json: bool,
     output: str | None,
     task_id: str,
@@ -456,6 +471,11 @@ def plan_transitions(
         preset=preset,  # type: ignore[arg-type]
         duration_sec=duration,
         beat_times=beat_times,
+        sfx_enabled=sfx,
+        sfx_preset=sfx_preset,  # type: ignore[arg-type]
+        sfx_source_path=Path(sfx_path) if sfx_path else None,
+        sfx_gain_db=sfx_gain_db,
+        flare_asset_path=Path(flare_asset) if flare_asset else None,
         task_id=task_id,
     )
 
@@ -478,6 +498,37 @@ def plan_transitions(
             f"  {d.from_segment_id} -> {d.to_segment_id} | {d.preset} "
             f"dur={d.duration_sec:.3f}s offset={d.offset_sec:.3f}s beat_snapped={d.beat_snapped}"
         )
+
+
+@cli.command("fetch-sfx")
+@click.argument("query")
+@click.option(
+    "--cache-dir",
+    type=click.Path(),
+    default=None,
+    help="Cache directory for downloaded CC0/PDM SFX (default: .veas/sfx_cache).",
+)
+@click.option("--json", "as_json", is_flag=True, default=False, help="Emit result metadata as JSON.")
+def fetch_sfx(query: str, cache_dir: str | None, as_json: bool) -> None:
+    """Download and cache a CC0/PDM transition sound effect from Openverse."""
+    from veas.creative.sfx_fetcher import OpenverseSfxClient, OpenverseSfxError
+
+    client = OpenverseSfxClient()
+    try:
+        result = client.fetch_to_cache(
+            query,
+            cache_dir=Path(cache_dir) if cache_dir else None,
+        )
+    except OpenverseSfxError as exc:
+        raise click.ClickException(str(exc)) from exc
+
+    if as_json:
+        click.echo(result.model_dump_json(indent=2))
+        return
+
+    click.echo(
+        f"Cached [{result.license.upper()}] '{result.title}' -> {result.local_path}"
+    )
 
 
 @cli.command("plan-effects")
