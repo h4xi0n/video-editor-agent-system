@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence
+from typing import Dict, List, Literal, Optional, Sequence
 
 from veas.models.creative import (
+    EditorialMode,
     FlareSpec,
+    TransitionBackend,
     TransitionDirective,
     TransitionPlan,
     TransitionPreset,
@@ -94,6 +96,55 @@ TRANSITION_PRESETS: Dict[TransitionPresetName, TransitionPreset] = {
         audio_curve="qsin",
         description="Optical light-leak flare crossfade",
     ),
+    "cross_zoom": TransitionPreset(
+        name="cross_zoom",
+        xfade_name="zoomin",
+        default_duration_sec=0.45,
+        audio_curve="qsin",
+        description="Motion-blurred cross-zoom punch transition",
+    ),
+    "directional_warp": TransitionPreset(
+        name="directional_warp",
+        xfade_name="smoothleft",
+        default_duration_sec=0.35,
+        audio_curve="esin",
+        description="Directional warp slide transition",
+    ),
+    "glitch_displace": TransitionPreset(
+        name="glitch_displace",
+        xfade_name="pixelize",
+        default_duration_sec=0.30,
+        audio_curve="esin",
+        description="Digital glitch displacement transition",
+    ),
+    "linear_blur": TransitionPreset(
+        name="linear_blur",
+        xfade_name="hblur",
+        default_duration_sec=0.40,
+        audio_curve="qsin",
+        description="Directional linear blur crossfade",
+    ),
+    "hblur": TransitionPreset(
+        name="hblur",
+        xfade_name="hblur",
+        default_duration_sec=0.40,
+        audio_curve="qsin",
+        description="Horizontal blur transition",
+    ),
+    "pixelize": TransitionPreset(
+        name="pixelize",
+        xfade_name="pixelize",
+        default_duration_sec=0.45,
+        audio_curve="tri",
+        description="Pixelize mosaic transition",
+    ),
+    "diag_wipe": TransitionPreset(
+        name="diag_wipe",
+        xfade_name="diagtl",
+        default_duration_sec=0.45,
+        audio_curve="tri",
+        description="Diagonal top-left wipe transition",
+    ),
 }
 
 
@@ -111,6 +162,8 @@ class TransitionsEngine:
         segments: Sequence[VideoSegment],
         *,
         enabled: bool = False,
+        editorial_mode: EditorialMode = "uniform",
+        backend: TransitionBackend | Literal["auto"] = "auto",
         preset: TransitionPresetName = "dissolve",
         duration_sec: Optional[float] = None,
         beat_times: Optional[Sequence[float]] = None,
@@ -124,20 +177,39 @@ class TransitionsEngine:
     ) -> TransitionPlan:
         """Compute an opt-in transition schedule between adjacent VideoSegments.
 
+        When `editorial_mode == "auto"`, delegates to `TransitionDecider` for
+        editorial cut-boundary classification (`hard_cut`, `j_cut`, `l_cut`, `transition`).
         When `sfx_enabled` or a non-`none` `sfx_preset` is provided, each directive
         receives a `TransitionSfxSpec` with a preset-appropriate `peak_offset_sec`.
         When `preset == "flare_leak"`, a `FlareSpec` is attached as well.
         """
-        durations = [
-            (seg.out_point_sec - seg.in_point_sec) / seg.speed_factor
-            for seg in segments
-        ]
+        if editorial_mode == "auto":
+            from veas.creative.transition_decider import TransitionDecider
+
+            return TransitionDecider().decide_transitions(
+                segments,
+                enabled=enabled,
+                editorial_mode="auto",
+                beat_times=beat_times,
+                snap_tolerance_sec=snap_tolerance_sec,
+                backend=backend,
+                duration_sec=duration_sec,
+                sfx_enabled=sfx_enabled,
+                sfx_preset=sfx_preset,
+                sfx_source_path=sfx_source_path,
+                sfx_gain_db=sfx_gain_db,
+                flare_asset_path=flare_asset_path,
+                task_id=task_id,
+            )
+
+        durations = [(seg.out_point_sec - seg.in_point_sec) / seg.speed_factor for seg in segments]
         total_raw = sum(durations)
 
         if not enabled or len(segments) < 2:
             return TransitionPlan(
                 task_id=task_id,
                 enabled=False,
+                editorial_mode=editorial_mode,
                 directives=[],
                 total_overlap_sec=0.0,
                 effective_duration_sec=round(total_raw, 4),
@@ -145,6 +217,11 @@ class TransitionsEngine:
 
         preset_def = self.get_preset(preset)
         req_dur = duration_sec if duration_sec is not None else preset_def.default_duration_sec
+        resolved_backend: TransitionBackend = (
+            ("ffmpeg_custom" if preset in ("luma_fade", "whip_pan") else "ffmpeg_xfade")
+            if backend == "auto"
+            else backend
+        )
 
         directives: List[TransitionDirective] = []
         total_overlap = 0.0
@@ -166,15 +243,11 @@ class TransitionsEngine:
             beat_snapped = False
 
             if beat_times:
-                candidates = [
-                    b for b in beat_times if abs(b - nominal) <= snap_tolerance_sec
-                ]
+                candidates = [b for b in beat_times if abs(b - nominal) <= snap_tolerance_sec]
                 if candidates:
                     nearest = min(candidates, key=lambda b: abs(b - nominal))
                     if nearest >= 0.05 and (idx == 0 or nearest > prev_offset):
-                        snapped_t = round(
-                            max(min_dur, min(cumulative - nearest, max_dur)), 3
-                        )
+                        snapped_t = round(max(min_dur, min(cumulative - nearest, max_dur)), 3)
                         snapped_offset = round(max(0.0, cumulative - snapped_t), 3)
                         if idx == 0 or snapped_offset > prev_offset:
                             t_i = snapped_t
@@ -221,6 +294,8 @@ class TransitionsEngine:
                 TransitionDirective(
                     from_segment_id=left_seg.segment_id,
                     to_segment_id=right_seg.segment_id,
+                    edit_type="transition",
+                    backend=resolved_backend,
                     preset=preset,
                     duration_sec=t_i,
                     offset_sec=offset,
@@ -238,10 +313,24 @@ class TransitionsEngine:
         return TransitionPlan(
             task_id=task_id,
             enabled=True,
+            editorial_mode=editorial_mode,
             directives=directives,
             total_overlap_sec=round(total_overlap, 4),
             effective_duration_sec=effective_duration,
         )
+
+    def build_custom_xfade_expr(self, preset: TransitionPresetName) -> Optional[str]:
+        """Return an FFmpeg xfade=transition=custom expression for Tier A custom presets."""
+        if preset == "luma_fade":
+            # MLT-style smoothstep luminance wipe
+            return "st(0,clip((a0(X,Y)/255-(1-P))/0.25+0.5,0,1));lerp(A,B,ld(0)*ld(0)*(3-2*ld(0)))"
+        if preset == "whip_pan":
+            # Smoothstep-eased directional whip-pan slide
+            return (
+                "st(0,P*P*(3-2*P));"
+                "if(lt(X,W*(1-ld(0))),a0(min(W-1,X+W*ld(0)),Y),b0(max(0,X-W*(1-ld(0))),Y))"
+            )
+        return None
 
     def build_xfade_filter(
         self,
@@ -250,7 +339,15 @@ class TransitionsEngine:
         right_label: str,
         out_label: str,
     ) -> str:
-        """Format an FFmpeg xfade filter link for two video pads."""
+        """Format an FFmpeg xfade filter link (standard or Tier A custom expr) for two video pads."""
+        if directive.backend == "ffmpeg_custom":
+            custom_expr = self.build_custom_xfade_expr(directive.preset)
+            if custom_expr is not None:
+                return (
+                    f"[{left_label}][{right_label}]"
+                    f"xfade=transition=custom:duration={directive.duration_sec:.3f}"
+                    f":offset={directive.offset_sec:.3f}:expr='{custom_expr}'[{out_label}]"
+                )
         xfade_name = self.get_preset(directive.preset).xfade_name
         return (
             f"[{left_label}][{right_label}]"

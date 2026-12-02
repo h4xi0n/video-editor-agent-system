@@ -32,6 +32,15 @@ def evaluate_routing_predicates(handoff: HandoffBrief) -> str:
         slow, and susceptible to non-deterministic routing drift.
 
         Zero-token routing inspects structured boolean flags in the handoff brief:
+        - `slow_motion`: Routes directly to `veas-slowmo-master`.
+        - `storyline_build`: Routes directly to `veas-storyteller`.
+        - `transition_decide`: Routes directly to `veas-transition-decider` (mixed-cut editorial classifier).
+        - `cinematic_transitions`: Routes directly to `veas-transitions` (xfade/acrossfade planner).
+        - `cinematic_effects`: Routes directly to `veas-effects`.
+        - `smart_crop`: Routes directly to `veas-crop-analyzer`.
+        - `photo_integration`: Routes directly to `veas-photo-animator`.
+        - `overlay_enabled`: Routes directly to `veas-overlay`.
+        - `production_master`: Routes directly to `veas-production-master`.
         - `analyze_reference`: Routes directly to `veas-ingest` (reference analysis pipeline).
         - `audio_sync`: Routes directly to `veas-audiosync` (FFT acoustic alignment).
         - `color_grade`: Routes directly to `veas-colorist` (LUT3D and grading).
@@ -47,6 +56,8 @@ def evaluate_routing_predicates(handoff: HandoffBrief) -> str:
         return "veas-slowmo-master"
     if handoff.storyline_build:
         return "veas-storyteller"
+    if handoff.transition_decide:
+        return "veas-transition-decider"
     if handoff.cinematic_transitions:
         return "veas-transitions"
     if handoff.cinematic_effects:
@@ -168,6 +179,7 @@ class CoordinatorStateMachine:
             reference_video_path=self.handoff.reference_video_path,
             slow_motion=self.handoff.slow_motion,
             storyline_build=self.handoff.storyline_build,
+            transition_decide=self.handoff.transition_decide,
             cinematic_transitions=self.handoff.cinematic_transitions,
             cinematic_effects=self.handoff.cinematic_effects,
             smart_crop=self.handoff.smart_crop,

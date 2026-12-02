@@ -122,30 +122,23 @@ class TimelineEDL(BaseModel):
         if not self.segments:
             raise ValueError("TimelineEDL must contain at least one VideoSegment")
 
+        # Hard-cut-only plans stay STREAM_COPY-eligible; split-edits and transitions need re-encoding
         has_transitions = bool(
             self.transition_plan
             and self.transition_plan.enabled
             and self.transition_plan.directives
+            and any(d.edit_type != "hard_cut" for d in self.transition_plan.directives)
         )
         has_visual_effects = bool(
-            self.effects_plan
-            and self.effects_plan.enabled
-            and self.effects_plan.directives
+            self.effects_plan and self.effects_plan.enabled and self.effects_plan.directives
         )
         has_photos = bool(
-            self.photo_plan
-            and self.photo_plan.enabled
-            and self.photo_plan.directives
+            self.photo_plan and self.photo_plan.enabled and self.photo_plan.directives
         )
         has_overlays = bool(
-            self.overlay_plan
-            and self.overlay_plan.enabled
-            and self.overlay_plan.directives
+            self.overlay_plan and self.overlay_plan.enabled and self.overlay_plan.directives
         )
-        has_master = bool(
-            self.production_master_plan
-            and self.production_master_plan.enabled
-        )
+        has_master = bool(self.production_master_plan and self.production_master_plan.enabled)
         has_effects = bool(
             self.color_grade
             or (self.audio_bed and self.audio_bed.ducking_enabled)

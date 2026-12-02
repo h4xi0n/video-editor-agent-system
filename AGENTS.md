@@ -6,7 +6,7 @@ VEAS is an autonomous 6-tier multi-agent post-production framework built on 100%
 
 1. **Tier 1 (Creative Strategy):** `veas-director`, `veas-script`, `veas-storyteller`
 2. **Tier 2 (Multimodal Intelligence):** `veas-ingest`, `veas-transcriber`, `veas-scenedetect`, `veas-slowmo-master`
-3. **Tier 3 (Assembly & Synchronization):** `veas-editor`, `veas-audiosync`, `veas-transitions`, `veas-photo-animator`
+3. **Tier 3 (Assembly & Synchronization):** `veas-editor`, `veas-audiosync`, `veas-transition-decider`, `veas-transitions`, `veas-photo-animator`
 4. **Tier 4 (Aesthetic Finishing):** `veas-colorist`, `veas-soundengineer`, `veas-motion`, `veas-effects`, `veas-overlay`
 5. **Tier 5 (Quality Control & Render):** `veas-qc-auditor` (QC Quartet), `veas-render-executor`, `veas-production-master`
 6. **Tier 6 (Governance & Delivery):** `veas-master-reviewer`, `veas-documenter`, `veas-publisher`, `veas-crop-analyzer`
@@ -19,7 +19,8 @@ VEAS is an autonomous 6-tier multi-agent post-production framework built on 100%
 - `veas analyze-reference <video>` — Extract `ReferenceAnalysis` & `CreativeStyleProfile`
 - `veas detect-slowmo <paths...>` — Score slow-motion candidates and speed ramps
 - `veas build-storyline --clips <dir> --music <track>` — Synthesize 5-act `StorylinePlan` & `TimelineEDL`
-- `veas plan-transitions <paths...> [--enabled]` — Plan opt-in beat-aware `xfade`/`acrossfade` transitions
+- `veas plan-transitions <paths...> [--enabled]` — Plan opt-in beat-aware `xfade`/`acrossfade` transitions (`--editorial auto|uniform`, `--backend auto|ffmpeg|moderngl|opencv`)
+- `veas decide-transitions <paths...> [--enabled]` — Classify cut boundaries into `hard_cut`, `j_cut`/`l_cut` split-edits, and stylized transitions
 - `veas plan-effects [--effect <preset>]` — Plan opt-in pure-FFmpeg visual finishing effects
 - `veas analyze-crop <input> --target-ar 9:16` — Conditional focus-aware smart crop analysis
 - `veas plan-photos <photo_paths...> [--motion zoom_in]` — Plan opt-in still-photo Ken Burns animation & framing
@@ -30,4 +31,4 @@ VEAS is an autonomous 6-tier multi-agent post-production framework built on 100%
 
 ## Zero-Token Routing & Skills
 
-Specialist skills live in `skills/<skill-name>/SKILL.md`. Coordinator routing (`veas/core/coordinator.py`) dispatches deterministically via boolean flags on `HandoffBrief` (`slow_motion`, `storyline_build`, `cinematic_transitions`, `cinematic_effects`, `smart_crop`, `photo_integration`, `overlay_enabled`, `production_master`, `analyze_reference`, `audio_sync`, `color_grade`, `creative_grade`, `sidechain_ducking`, `kinetic_subtitles`, `run_qc`, `vertical_reframe`).
+Specialist skills live in `skills/<skill-name>/SKILL.md`. Coordinator routing (`veas/core/coordinator.py`) dispatches deterministically via boolean flags on `HandoffBrief` (`slow_motion`, `storyline_build`, `transition_decide`, `cinematic_transitions`, `cinematic_effects`, `smart_crop`, `photo_integration`, `overlay_enabled`, `production_master`, `analyze_reference`, `audio_sync`, `color_grade`, `creative_grade`, `sidechain_ducking`, `kinetic_subtitles`, `run_qc`, `vertical_reframe`).

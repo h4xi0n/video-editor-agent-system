@@ -96,7 +96,8 @@ VEAS decouples **creative intent** (narrative pacing, tone, and editorial direct
 | **Tier 3** | `veas-audiosync` | Solves acoustic delay $\Delta t$ between scratch audio and studio mics via FFT cross-correlation. |
 | **Tier 3** | `veas-editor` | Generates declarative Pydantic v2 `TimelineEDL` models, cutting dead air and assembling tracks. |
 | **Tier 3** | `veas-slowmo-master` | Detects cinematic slow-motion candidates, builds speed-ramp segments, and selects native HFR `setpts` vs. `minterpolate` optical flow (`SlowMoMaster`). |
-| **Tier 3** | `veas-transitions` | Plans opt-in, beat-aware FFmpeg `xfade` / `acrossfade` transitions (`TransitionsEngine`), `flare_leak` optical blends, and peak-aligned transition SFX. |
+| **Tier 3** | `veas-transition-decider` | Classifies adjacent cut boundaries into `hard_cut`, `j_cut`/`l_cut` split-edits, and stylized transitions (`TransitionDecider`) using zero-token deterministic rules. |
+| **Tier 3** | `veas-transitions` | Plans opt-in, beat-aware transitions (`TransitionsEngine`) across Tier A FFmpeg (`xfade`/`acrossfade`, `custom` expressions, split-edits) and optional Tier B (`moderngl`/`opencv`) backends, plus `flare_leak` optical blends and peak-aligned SFX. |
 | **Tier 3** | `veas-photo-animator` | Animates still photos with Ken Burns motion presets, aspect-ratio framing, and beat-aligned durations (`PhotoToVideoEngine`). |
 | **Tier 4** | `veas-colorist` | Injects 3D LUTs, parametric tone curves, and ensures Rec.709 broadcast legal gamut. |
 | **Tier 4** | `veas-soundengineer`| Balances audio dialogue, applies sidechain ducking (-14 dB), and masters to EBU R128 (-14 LUFS). |
@@ -170,6 +171,13 @@ To enable reference video analysis, beat-synced pacing, and color/subtitle style
 pip install -e ".[creative]"
 ```
 
+### GPU Transition Shader Extras
+To enable Tier B headless GLSL transition synthesis (`moderngl` with bundled MIT-licensed `gl-transitions` shaders in `veas/creative/shaders/`):
+
+```bash
+pip install -e ".[gpu]"
+```
+
 ---
 
 ## Universal AI Agent System Compatibility
@@ -200,7 +208,9 @@ VEAS includes a modular **Creative Intelligence Layer** for reference-driven fil
 - **`creative_director_ext`** (`veas/creative/creative_director_ext.py`): Provides `SHOT_TYPE_SEQUENCES`, `EMOTIONAL_ARC_PROMPTS`, `CINEMATOGRAPHIC_PRINCIPLES`, `build_director_prompt()`, and `build_shot_rhythm_instruction()` for director prompt enrichment.
 - **Slow-Motion Master (`veas-slowmo-master` / `SlowMoMaster`)** (`veas/creative/slowmo_master.py`): Automatically detects cinematic slow-motion candidates using FPS headroom, motion-burst, and stability scoring; decomposes candidates into 3-phase speed-ramps (`ramp_in`, `slowmo_hold`, `ramp_out`) or `constant` holds; selects native HFR `setpts` vs. `minterpolate` optical flow (`use_minterpolate = (source_fps * rec_speed) < (eff_target_fps * 0.8)`); and supports `mute_to_music`, `pitch_preserve`, and `ambient_dip` audio modes.
 - **Storyline Architect (`veas-storyteller` / `StorylineEngine`)** (`veas/creative/storyline_engine.py`): Profiles raw video clips (motion, CIELAB dominant palette, stability, and `shot_role`: `establishing`, `action`, `detail`, `atmospheric`) and analyzes music tracks (BPM, beat grid, energy envelope, drop timestamp) to synthesize a 5-act narrative storyline (`Hook -> Setup -> Rising Action -> Climax -> Resolution`) exportable as a `StorylinePlan` and `TimelineEDL`.
-- **Cinematic Transitions Agent (`veas-transitions` / `TransitionsEngine`)** (`veas/creative/transitions_engine.py`): Opt-in (`--enabled/--disabled`) beat-aware `xfade` / `acrossfade` transition planner supporting 11 curated `TRANSITION_PRESETS` (`dissolve`, `smoothleft`, `smoothright`, `wipeleft`, `fadeblack`, `circleopen`, `zoomin`, `radial`, `whip_pan`, `luma_fade`, `flare_leak`), including optical light-leak screen-blend transitions (procedural `gblur` + `colorbalance` or custom `--flare-asset` clip) and opt-in transition SFX (`--sfx`, `--sfx-preset`, `--sfx-path`).
+- **Editorial Transition Decider (`veas-transition-decider` / `TransitionDecider`)** (`veas/creative/transition_decider.py`): Zero-token deterministic cut-boundary classifier (`veas decide-transitions`) that evaluates act boundaries, scene deltas (`>= 0.60`), beat energy (`>= 0.75`), and speech overlap intervals to assign `hard_cut` (keeping `STREAM_COPY` eligibility when hard-cut-only), `j_cut` / `l_cut` split-edits (`0.5–1.5s` audio lead/linger), or stylized `transition` directives under a strict `--enabled/--disabled` opt-in gate.
+- **Cinematic Transitions Agent (`veas-transitions` / `TransitionsEngine`)** (`veas/creative/transitions_engine.py`): Opt-in (`--enabled/--disabled`) beat-aware transition planner supporting `--editorial auto|uniform`, `--backend auto|ffmpeg|moderngl|opencv`, and 18 curated `TRANSITION_PRESETS` (`dissolve`, `smoothleft`, `smoothright`, `wipeleft`, `fadeblack`, `circleopen`, `zoomin`, `radial`, `whip_pan`, `luma_fade`, `flare_leak`, `cross_zoom`, `directional_warp`, `glitch_displace`, `linear_blur`, `hblur`, `pixelize`, `diag_wipe`), including optical light-leak screen-blend transitions (procedural `gblur` + `colorbalance` or custom `--flare-asset` clip) and opt-in transition SFX (`--sfx`, `--sfx-preset`, `--sfx-path`).
+- **Tiered OSS Transition Backends (`ModernGLTransitionRenderer`, `OpenCVFlowTransitionRenderer`)** (`veas/creative/transition_backends.py`, `veas/creative/shaders/`): Tier A runs 100% in FFmpeg (`ffmpeg_xfade`, `ffmpeg_custom` using `xfade=transition=custom:expr=...` for `luma_fade`/`whip_pan`, and `acrossfade` + `apad` for `j_cut`/`l_cut` audio overlaps); optional Tier B supports headless GPU GLSL shaders via `[gpu]` `moderngl` (`moderngl_glsl` with bundled MIT `gl-transitions` shaders: `cross_zoom`, `directional_warp`, `glitch_displace`, `linear_blur`, `pixelize`) and OpenCV Farneback optical-flow synthesis (`opencv_flow`), falling back deterministically to Tier A when optional dependencies or GPU contexts are unavailable.
 - **Procedural Transition SFX Engine (`SfxEngine`)** (`veas/creative/sfx_engine.py`): Synthesizes 100% offline FFmpeg `lavfi` (`anoisesrc`/`aevalsrc`) transition sound effects (`whoosh_soft`, `whoosh_whip`, `riser`, `impact_sub`, `flare_shimmer`) and builds frame-exact peak-to-midpoint alignment (`adelay`/`atrim`, `normalize=0` `amix` bus) routed through `loudnorm` (`TP=-1.0`).
 - **Openverse CC0 SFX Cache (`OpenverseSfxClient`)** (`veas/creative/sfx_fetcher.py`): Explicit stdlib `urllib.request` client (`veas fetch-sfx`) that searches Openverse for `cc0`/`pdm` sound effects, downloads them to `.veas/sfx_cache/`, and records attribution in `index.json` (never invoked during filtergraph compilation).
 - **Earshot-Style Transition Audio QC** (`veas/engine/qc/transition_audio.py`): `audit_transition_audio` validates rendered transition SFX sync-to-picture ($\le 40.0\text{ ms}$), SFX window collision count ($0$), and true peak headroom ($\le -1.0\text{ dBTP}$).
@@ -267,10 +277,13 @@ veas build-storyline --clips assets/raw_clips/ --music assets/soundtrack.mp3 --t
 #   --task-id, -t TEXT           Task ID (default: VEAS-02)
 
 # 6. Plan opt-in beat-aware xfade/acrossfade transitions across video clips
-veas plan-transitions assets/clip1.mp4 assets/clip2.mp4 --enabled --preset dissolve --duration 0.5 --sfx --sfx-preset whoosh_soft --output .veas/context/creative/transitions.json
+veas plan-transitions assets/clip1.mp4 assets/clip2.mp4 --enabled --editorial auto --backend auto --preset dissolve --duration 0.5 --sfx --sfx-preset whoosh_soft --output .veas/context/creative/transitions.json
 # Options:
 #   --enabled / --disabled       Opt-in gate for transitions (default: disabled)
-#   --preset TEXT                Curated xfade preset name (default: dissolve; includes flare_leak)
+#   --editorial [auto|uniform]   Editorial cut-boundary mode: uniform transitions or auto editorial classification (default: uniform)
+#   --backend [auto|ffmpeg|moderngl|opencv]
+#                                Transition synthesis backend: Tier A FFmpeg or optional Tier B ModernGL/OpenCV (default: auto)
+#   --preset TEXT                Curated xfade preset name (default: dissolve; 18 presets including flare_leak & gl-transitions)
 #   --duration FLOAT             Optional transition duration in seconds
 #   --beats PATH                 Optional JSON file with beat timestamps
 #   --sfx / --no-sfx             Opt-in transition SFX synthesis/mixing (default: no-sfx)
@@ -282,6 +295,26 @@ veas plan-transitions assets/clip1.mp4 assets/clip2.mp4 --enabled --preset disso
 #   --json                       Emit raw TransitionPlan JSON to stdout
 #   --output, -o PATH            Optional file path to write TransitionPlan JSON
 #   --task-id, -t TEXT           Task ID (default: VEAS-03)
+
+# 6a. Classify cut boundaries into hard cuts, J/L split-edits, and stylized transitions
+veas decide-transitions assets/clip1.mp4 assets/clip2.mp4 --enabled --editorial auto --backend auto --beats .veas/context/creative/beats.json --output .veas/context/creative/editorial_transitions.json
+# Options:
+#   --enabled / --disabled       Opt-in gate for editorial transitions (default: disabled)
+#   --editorial [auto|uniform]   Editorial cut-boundary mode (default: auto)
+#   --backend [auto|ffmpeg|moderngl|opencv]
+#                                Transition synthesis backend (default: auto)
+#   --beats PATH                 Optional JSON file with beat timestamps/energies
+#   --scene-deltas PATH          Optional JSON file with per-boundary scene deltas
+#   --speech PATH                Optional JSON file with speech [start, end] intervals
+#   --sfx / --no-sfx             Opt-in transition SFX synthesis/mixing (default: no-sfx)
+#   --sfx-preset [none|whoosh_soft|whoosh_whip|riser|impact_sub|flare_shimmer]
+#                                Optional transition SFX preset
+#   --sfx-path PATH              Optional local SFX audio file
+#   --sfx-gain-db FLOAT          Transition SFX gain in dB (default: -6.0)
+#   --flare-asset PATH           Optional light-leak overlay clip
+#   --json                       Emit raw TransitionPlan JSON to stdout
+#   --output, -o PATH            Optional file path to write TransitionPlan JSON
+#   --task-id, -t TEXT           Task ID (default: VEAS-04)
 
 # 6b. Download and cache a CC0/PDM transition sound effect from Openverse
 veas fetch-sfx "whoosh transition" --cache-dir .veas/sfx_cache

@@ -237,15 +237,15 @@ def analyze_reference(
     else:
         import yaml
 
-        ref_path.write_text(yaml.safe_dump(analysis.model_dump(), sort_keys=False), encoding="utf-8")
+        ref_path.write_text(
+            yaml.safe_dump(analysis.model_dump(), sort_keys=False), encoding="utf-8"
+        )
     click.echo(f"  Written: {ref_path}")
 
     if style_profile:
         engine = PacingEngine()
         transfer = StyleTransfer()
-        pacing_map = engine.generate_pacing_map(
-            analysis, target_duration_sec=analysis.duration_sec
-        )
+        pacing_map = engine.generate_pacing_map(analysis, target_duration_sec=analysis.duration_sec)
         color_grade, subtitle_style = transfer.derive_style(analysis)
         profile = CreativeStyleProfile(
             reference_analysis=analysis,
@@ -281,9 +281,19 @@ def analyze_reference(
     default="mute_to_music",
     show_default=True,
 )
-@click.option("--json", "as_json", is_flag=True, default=False, help="Emit raw SlowMotionPlan JSON to stdout.")
-@click.option("--filtergraph", is_flag=True, default=False, help="Print FFmpeg filtergraph previews.")
-@click.option("--output", "-o", type=click.Path(), default=None, help="Optional file path to write SlowMotionPlan JSON.")
+@click.option(
+    "--json", "as_json", is_flag=True, default=False, help="Emit raw SlowMotionPlan JSON to stdout."
+)
+@click.option(
+    "--filtergraph", is_flag=True, default=False, help="Print FFmpeg filtergraph previews."
+)
+@click.option(
+    "--output",
+    "-o",
+    type=click.Path(),
+    default=None,
+    help="Optional file path to write SlowMotionPlan JSON.",
+)
 @click.option("--task-id", "-t", default="VEAS-02", show_default=True)
 def detect_slowmo(
     paths: tuple[str, ...],
@@ -342,12 +352,29 @@ def detect_slowmo(
     type=click.Path(exists=True),
     help="Video clip file or directory path (can be specified multiple times).",
 )
-@click.option("--music", "-m", required=True, type=click.Path(exists=True), help="Path to music track.")
+@click.option(
+    "--music", "-m", required=True, type=click.Path(exists=True), help="Path to music track."
+)
 @click.option("--theme", default="cinematic", show_default=True, help="Narrative theme.")
-@click.option("--target-duration", type=float, default=None, help="Optional target duration in seconds.")
-@click.option("--json", "as_json", is_flag=True, default=False, help="Emit raw StorylinePlan JSON to stdout.")
-@click.option("--output", "-o", type=click.Path(), default=None, help="Optional file path to write StorylinePlan JSON.")
-@click.option("--edl-out", type=click.Path(), default=None, help="Optional file path to write compiled TimelineEDL JSON.")
+@click.option(
+    "--target-duration", type=float, default=None, help="Optional target duration in seconds."
+)
+@click.option(
+    "--json", "as_json", is_flag=True, default=False, help="Emit raw StorylinePlan JSON to stdout."
+)
+@click.option(
+    "--output",
+    "-o",
+    type=click.Path(),
+    default=None,
+    help="Optional file path to write StorylinePlan JSON.",
+)
+@click.option(
+    "--edl-out",
+    type=click.Path(),
+    default=None,
+    help="Optional file path to write compiled TimelineEDL JSON.",
+)
 @click.option("--task-id", "-t", default="VEAS-02", show_default=True)
 def build_storyline(
     clips: tuple[str, ...],
@@ -400,26 +427,75 @@ def build_storyline(
 
 @cli.command("plan-transitions")
 @click.argument("paths", nargs=-1, required=True, type=click.Path(exists=True))
-@click.option("--enabled/--disabled", default=False, show_default=True, help="Opt-in gate for transitions.")
+@click.option(
+    "--enabled/--disabled", default=False, show_default=True, help="Opt-in gate for transitions."
+)
+@click.option(
+    "--editorial",
+    type=click.Choice(["auto", "uniform"]),
+    default="uniform",
+    show_default=True,
+    help="Editorial cut-boundary mode: uniform transitions or auto editorial classification.",
+)
+@click.option(
+    "--backend",
+    type=click.Choice(["auto", "ffmpeg", "moderngl", "opencv"]),
+    default="auto",
+    show_default=True,
+    help="Transition synthesis backend (Tier A FFmpeg or optional Tier B ModernGL/OpenCV).",
+)
 @click.option("--preset", default="dissolve", show_default=True, help="Curated xfade preset name.")
-@click.option("--duration", type=float, default=None, help="Optional transition duration in seconds.")
-@click.option("--beats", type=click.Path(exists=True), default=None, help="Optional JSON file with beat timestamps.")
-@click.option("--sfx/--no-sfx", default=False, show_default=True, help="Opt-in transition SFX synthesis/mixing.")
+@click.option(
+    "--duration", type=float, default=None, help="Optional transition duration in seconds."
+)
+@click.option(
+    "--beats",
+    type=click.Path(exists=True),
+    default=None,
+    help="Optional JSON file with beat timestamps.",
+)
+@click.option(
+    "--sfx/--no-sfx",
+    default=False,
+    show_default=True,
+    help="Opt-in transition SFX synthesis/mixing.",
+)
 @click.option(
     "--sfx-preset",
-    type=click.Choice(["none", "whoosh_soft", "whoosh_whip", "riser", "impact_sub", "flare_shimmer"]),
+    type=click.Choice(
+        ["none", "whoosh_soft", "whoosh_whip", "riser", "impact_sub", "flare_shimmer"]
+    ),
     default=None,
     help="Optional transition SFX preset.",
 )
-@click.option("--sfx-path", type=click.Path(exists=True), default=None, help="Optional local SFX audio file.")
-@click.option("--sfx-gain-db", type=float, default=-6.0, show_default=True, help="Transition SFX gain in dB.")
-@click.option("--flare-asset", type=click.Path(exists=True), default=None, help="Optional light-leak overlay clip for flare_leak.")
-@click.option("--json", "as_json", is_flag=True, default=False, help="Emit raw TransitionPlan JSON to stdout.")
-@click.option("--output", "-o", type=click.Path(), default=None, help="Optional file path to write TransitionPlan JSON.")
+@click.option(
+    "--sfx-path", type=click.Path(exists=True), default=None, help="Optional local SFX audio file."
+)
+@click.option(
+    "--sfx-gain-db", type=float, default=-6.0, show_default=True, help="Transition SFX gain in dB."
+)
+@click.option(
+    "--flare-asset",
+    type=click.Path(exists=True),
+    default=None,
+    help="Optional light-leak overlay clip for flare_leak.",
+)
+@click.option(
+    "--json", "as_json", is_flag=True, default=False, help="Emit raw TransitionPlan JSON to stdout."
+)
+@click.option(
+    "--output",
+    "-o",
+    type=click.Path(),
+    default=None,
+    help="Optional file path to write TransitionPlan JSON.",
+)
 @click.option("--task-id", "-t", default="VEAS-03", show_default=True)
 def plan_transitions(
     paths: tuple[str, ...],
     enabled: bool,
+    editorial: str,
+    backend: str,
     preset: str,
     duration: float | None,
     beats: str | None,
@@ -441,6 +517,14 @@ def plan_transitions(
         raise click.ClickException(
             f"Unknown transition preset '{preset}'. Available: {', '.join(TRANSITION_PRESETS)}"
         )
+
+    backend_map = {
+        "auto": "auto",
+        "ffmpeg": "ffmpeg_custom",
+        "moderngl": "moderngl_glsl",
+        "opencv": "opencv_flow",
+    }
+    resolved_backend = backend_map[backend]
 
     probe_helper = CropAnalyzer()
     segments: list[VideoSegment] = []
@@ -468,6 +552,8 @@ def plan_transitions(
     plan = engine.plan_transitions(
         segments,
         enabled=enabled,
+        editorial_mode=editorial,  # type: ignore[arg-type]
+        backend=resolved_backend,  # type: ignore[arg-type]
         preset=preset,  # type: ignore[arg-type]
         duration_sec=duration,
         beat_times=beat_times,
@@ -493,6 +579,184 @@ def plan_transitions(
         f"directives={len(plan.directives)} overlap={plan.total_overlap_sec:.2f}s "
         f"effective_duration={plan.effective_duration_sec:.2f}s"
     )
+
+
+@cli.command("decide-transitions")
+@click.argument("paths", nargs=-1, required=True, type=click.Path(exists=True))
+@click.option(
+    "--enabled/--disabled",
+    default=False,
+    show_default=True,
+    help="Opt-in gate for editorial transitions.",
+)
+@click.option(
+    "--editorial",
+    type=click.Choice(["auto", "uniform"]),
+    default="auto",
+    show_default=True,
+    help="Editorial cut-boundary mode.",
+)
+@click.option(
+    "--backend",
+    type=click.Choice(["auto", "ffmpeg", "moderngl", "opencv"]),
+    default="auto",
+    show_default=True,
+    help="Transition synthesis backend.",
+)
+@click.option(
+    "--beats",
+    type=click.Path(exists=True),
+    default=None,
+    help="Optional JSON file with beat timestamps/energies.",
+)
+@click.option(
+    "--scene-deltas",
+    type=click.Path(exists=True),
+    default=None,
+    help="Optional JSON file with per-boundary scene deltas.",
+)
+@click.option(
+    "--speech",
+    type=click.Path(exists=True),
+    default=None,
+    help="Optional JSON file with speech [start, end] intervals.",
+)
+@click.option(
+    "--sfx/--no-sfx",
+    default=False,
+    show_default=True,
+    help="Opt-in transition SFX synthesis/mixing.",
+)
+@click.option(
+    "--sfx-preset",
+    type=click.Choice(
+        ["none", "whoosh_soft", "whoosh_whip", "riser", "impact_sub", "flare_shimmer"]
+    ),
+    default=None,
+    help="Optional transition SFX preset.",
+)
+@click.option(
+    "--sfx-path", type=click.Path(exists=True), default=None, help="Optional local SFX audio file."
+)
+@click.option(
+    "--sfx-gain-db", type=float, default=-6.0, show_default=True, help="Transition SFX gain in dB."
+)
+@click.option(
+    "--flare-asset",
+    type=click.Path(exists=True),
+    default=None,
+    help="Optional light-leak overlay clip.",
+)
+@click.option(
+    "--json", "as_json", is_flag=True, default=False, help="Emit raw TransitionPlan JSON to stdout."
+)
+@click.option(
+    "--output",
+    "-o",
+    type=click.Path(),
+    default=None,
+    help="Optional file path to write TransitionPlan JSON.",
+)
+@click.option("--task-id", "-t", default="VEAS-04", show_default=True)
+def decide_transitions(
+    paths: tuple[str, ...],
+    enabled: bool,
+    editorial: str,
+    backend: str,
+    beats: str | None,
+    scene_deltas: str | None,
+    speech: str | None,
+    sfx: bool,
+    sfx_preset: str | None,
+    sfx_path: str | None,
+    sfx_gain_db: float,
+    flare_asset: str | None,
+    as_json: bool,
+    output: str | None,
+    task_id: str,
+) -> None:
+    """Classify cut boundaries into hard cuts, J/L split-edits, and stylized transitions."""
+    from veas.creative.crop_analyzer import CropAnalyzer
+    from veas.creative.transition_decider import TransitionDecider
+    from veas.models.edl import VideoSegment
+
+    backend_map = {
+        "auto": "auto",
+        "ffmpeg": "ffmpeg_custom",
+        "moderngl": "moderngl_glsl",
+        "opencv": "opencv_flow",
+    }
+    resolved_backend = backend_map[backend]
+
+    probe_helper = CropAnalyzer()
+    segments: list[VideoSegment] = []
+    for idx, raw_path in enumerate(paths):
+        p = Path(raw_path)
+        _w, _h, dur = probe_helper._probe_dimensions(p)
+        segments.append(
+            VideoSegment(
+                segment_id=f"seg_{idx:02d}",
+                source_path=p,
+                in_point_sec=0.0,
+                out_point_sec=max(0.5, dur),
+            )
+        )
+
+    beat_times: list[float] | None = None
+    beat_energies: list[float] | None = None
+    if beats:
+        beat_data = json.loads(Path(beats).read_text(encoding="utf-8"))
+        if isinstance(beat_data, dict):
+            beat_times = [float(x) for x in beat_data.get("beat_times", [])]
+            if "beat_energies" in beat_data:
+                beat_energies = [float(x) for x in beat_data["beat_energies"]]
+        elif isinstance(beat_data, list):
+            beat_times = [float(x) for x in beat_data]
+
+    parsed_deltas: list[float] | None = None
+    if scene_deltas:
+        delta_data = json.loads(Path(scene_deltas).read_text(encoding="utf-8"))
+        if isinstance(delta_data, list):
+            parsed_deltas = [float(x) for x in delta_data]
+
+    parsed_speech: list[tuple[float, float]] | None = None
+    if speech:
+        speech_data = json.loads(Path(speech).read_text(encoding="utf-8"))
+        if isinstance(speech_data, list):
+            parsed_speech = [(float(pair[0]), float(pair[1])) for pair in speech_data]
+
+    decider = TransitionDecider()
+    plan = decider.decide_transitions(
+        segments,
+        enabled=enabled,
+        editorial_mode=editorial,  # type: ignore[arg-type]
+        backend=resolved_backend,  # type: ignore[arg-type]
+        beat_times=beat_times,
+        beat_energies=beat_energies,
+        scene_deltas=parsed_deltas,
+        speech_intervals=parsed_speech,
+        sfx_enabled=sfx,
+        sfx_preset=sfx_preset,  # type: ignore[arg-type]
+        sfx_source_path=Path(sfx_path) if sfx_path else None,
+        sfx_gain_db=sfx_gain_db,
+        flare_asset_path=Path(flare_asset) if flare_asset else None,
+        task_id=task_id,
+    )
+
+    if output:
+        out_path = Path(output)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(plan.model_dump_json(indent=2), encoding="utf-8")
+
+    if as_json:
+        click.echo(plan.model_dump_json(indent=2))
+        return
+
+    click.echo(
+        f"TransitionPlan [{plan.task_id}] mode={plan.editorial_mode} enabled={plan.enabled} "
+        f"hard_cuts={plan.hard_cut_count} split_edits={plan.split_edit_count} "
+        f"transitions={plan.transition_count} effective_duration={plan.effective_duration_sec:.2f}s"
+    )
     for d in plan.directives:
         click.echo(
             f"  {d.from_segment_id} -> {d.to_segment_id} | {d.preset} "
@@ -508,7 +772,9 @@ def plan_transitions(
     default=None,
     help="Cache directory for downloaded CC0/PDM SFX (default: .veas/sfx_cache).",
 )
-@click.option("--json", "as_json", is_flag=True, default=False, help="Emit result metadata as JSON.")
+@click.option(
+    "--json", "as_json", is_flag=True, default=False, help="Emit result metadata as JSON."
+)
 def fetch_sfx(query: str, cache_dir: str | None, as_json: bool) -> None:
     """Download and cache a CC0/PDM transition sound effect from Openverse."""
     from veas.creative.sfx_fetcher import OpenverseSfxClient, OpenverseSfxError
@@ -526,18 +792,37 @@ def fetch_sfx(query: str, cache_dir: str | None, as_json: bool) -> None:
         click.echo(result.model_dump_json(indent=2))
         return
 
-    click.echo(
-        f"Cached [{result.license.upper()}] '{result.title}' -> {result.local_path}"
-    )
+    click.echo(f"Cached [{result.license.upper()}] '{result.title}' -> {result.local_path}")
 
 
 @cli.command("plan-effects")
 @click.option("--effect", "-e", "effects", multiple=True, help="Effect preset name (repeatable).")
-@click.option("--enabled/--disabled", default=None, help="Opt-in gate (auto-enabled if --effect is passed).")
-@click.option("--intensity", type=float, default=0.5, show_default=True, help="Default effect intensity [0.0-1.0].")
-@click.option("--beats", type=click.Path(exists=True), default=None, help="Optional JSON file with beat timestamps.")
-@click.option("--json", "as_json", is_flag=True, default=False, help="Emit raw EffectsPlan JSON to stdout.")
-@click.option("--output", "-o", type=click.Path(), default=None, help="Optional file path to write EffectsPlan JSON.")
+@click.option(
+    "--enabled/--disabled", default=None, help="Opt-in gate (auto-enabled if --effect is passed)."
+)
+@click.option(
+    "--intensity",
+    type=float,
+    default=0.5,
+    show_default=True,
+    help="Default effect intensity [0.0-1.0].",
+)
+@click.option(
+    "--beats",
+    type=click.Path(exists=True),
+    default=None,
+    help="Optional JSON file with beat timestamps.",
+)
+@click.option(
+    "--json", "as_json", is_flag=True, default=False, help="Emit raw EffectsPlan JSON to stdout."
+)
+@click.option(
+    "--output",
+    "-o",
+    type=click.Path(),
+    default=None,
+    help="Optional file path to write EffectsPlan JSON.",
+)
 @click.option("--task-id", "-t", default="VEAS-03", show_default=True)
 def plan_effects(
     effects: tuple[str, ...],
@@ -597,11 +882,36 @@ def plan_effects(
 
 @cli.command("analyze-crop")
 @click.argument("input_path", type=click.Path(exists=True))
-@click.option("--target-ar", default="9:16", show_default=True, help="Target aspect ratio (e.g. 9:16, 4:5, 1:1, 16:9).")
-@click.option("--tolerance", type=float, default=0.02, show_default=True, help="Relative aspect-ratio tolerance.")
-@click.option("--sample-fps", type=float, default=2.0, show_default=True, help="Frame sampling rate in FPS.")
-@click.option("--json", "as_json", is_flag=True, default=False, help="Emit raw CropAnalysisResult JSON to stdout.")
-@click.option("--output", "-o", type=click.Path(), default=None, help="Optional file path to write CropAnalysisResult JSON.")
+@click.option(
+    "--target-ar",
+    default="9:16",
+    show_default=True,
+    help="Target aspect ratio (e.g. 9:16, 4:5, 1:1, 16:9).",
+)
+@click.option(
+    "--tolerance",
+    type=float,
+    default=0.02,
+    show_default=True,
+    help="Relative aspect-ratio tolerance.",
+)
+@click.option(
+    "--sample-fps", type=float, default=2.0, show_default=True, help="Frame sampling rate in FPS."
+)
+@click.option(
+    "--json",
+    "as_json",
+    is_flag=True,
+    default=False,
+    help="Emit raw CropAnalysisResult JSON to stdout.",
+)
+@click.option(
+    "--output",
+    "-o",
+    type=click.Path(),
+    default=None,
+    help="Optional file path to write CropAnalysisResult JSON.",
+)
 def analyze_crop(
     input_path: str,
     target_ar: str,
@@ -642,10 +952,16 @@ def analyze_crop(
 
 @cli.command("plan-photos")
 @click.argument("photo_paths", nargs=-1, required=False, type=click.Path(exists=False))
-@click.option("--enabled/--disabled", default=None, help="Opt-in gate (auto-enabled when photo paths are passed).")
+@click.option(
+    "--enabled/--disabled",
+    default=None,
+    help="Opt-in gate (auto-enabled when photo paths are passed).",
+)
 @click.option(
     "--motion",
-    type=click.Choice(["zoom_in", "zoom_out", "pan_left", "pan_right", "static_clean"], case_sensitive=False),
+    type=click.Choice(
+        ["zoom_in", "zoom_out", "pan_left", "pan_right", "static_clean"], case_sensitive=False
+    ),
     default="zoom_in",
     show_default=True,
     help="Ken Burns / motion preset.",
@@ -657,14 +973,37 @@ def analyze_crop(
     show_default=True,
     help="Aspect-ratio framing mode.",
 )
-@click.option("--duration", type=float, default=4.0, show_default=True, help="Default duration per photo in seconds.")
-@click.option("--beats", type=click.Path(exists=True), default=None, help="Optional JSON file with beat timestamps.")
+@click.option(
+    "--duration",
+    type=float,
+    default=4.0,
+    show_default=True,
+    help="Default duration per photo in seconds.",
+)
+@click.option(
+    "--beats",
+    type=click.Path(exists=True),
+    default=None,
+    help="Optional JSON file with beat timestamps.",
+)
 @click.option("--bpm", type=float, default=None, help="Optional BPM for beat-aligned durations.")
-@click.option("--width", type=int, default=1920, show_default=True, help="Target video width (even).")
-@click.option("--height", type=int, default=1080, show_default=True, help="Target video height (even).")
+@click.option(
+    "--width", type=int, default=1920, show_default=True, help="Target video width (even)."
+)
+@click.option(
+    "--height", type=int, default=1080, show_default=True, help="Target video height (even)."
+)
 @click.option("--fps", type=float, default=30.0, show_default=True, help="Target frame rate.")
-@click.option("--json", "as_json", is_flag=True, default=False, help="Emit raw PhotoPlan JSON to stdout.")
-@click.option("--output", "-o", type=click.Path(), default=None, help="Optional file path to write PhotoPlan JSON.")
+@click.option(
+    "--json", "as_json", is_flag=True, default=False, help="Emit raw PhotoPlan JSON to stdout."
+)
+@click.option(
+    "--output",
+    "-o",
+    type=click.Path(),
+    default=None,
+    help="Optional file path to write PhotoPlan JSON.",
+)
 @click.option("--task-id", "-t", default="VEAS-04", show_default=True)
 def plan_photos(
     photo_paths: tuple[str, ...],
@@ -729,14 +1068,31 @@ def plan_photos(
 
 
 @cli.command("plan-overlays")
-@click.option("--enabled/--disabled", default=None, help="Opt-in gate (auto-enabled if any overlay is passed).")
-@click.option("--pip", multiple=True, type=click.Path(), help="Picture-in-Picture overlay media path.")
-@click.option("--watermark", "--logo", "watermarks", multiple=True, type=click.Path(), help="Watermark/logo image path.")
+@click.option(
+    "--enabled/--disabled",
+    default=None,
+    help="Opt-in gate (auto-enabled if any overlay is passed).",
+)
+@click.option(
+    "--pip", multiple=True, type=click.Path(), help="Picture-in-Picture overlay media path."
+)
+@click.option(
+    "--watermark",
+    "--logo",
+    "watermarks",
+    multiple=True,
+    type=click.Path(),
+    help="Watermark/logo image path.",
+)
 @click.option("--lower-third", multiple=True, type=str, help="Lower-third text caption.")
-@click.option("--blend-fx", multiple=True, type=click.Path(), help="Blend-mode texture/light-leak media path.")
+@click.option(
+    "--blend-fx", multiple=True, type=click.Path(), help="Blend-mode texture/light-leak media path."
+)
 @click.option(
     "--position",
-    type=click.Choice(["top_left", "top_right", "bottom_left", "bottom_right", "center"], case_sensitive=False),
+    type=click.Choice(
+        ["top_left", "top_right", "bottom_left", "bottom_right", "center"], case_sensitive=False
+    ),
     default="bottom_right",
     show_default=True,
 )
@@ -749,8 +1105,16 @@ def plan_photos(
 )
 @click.option("--start", type=float, default=0.0, show_default=True)
 @click.option("--end", type=float, default=None)
-@click.option("--json", "as_json", is_flag=True, default=False, help="Emit raw OverlayPlan JSON to stdout.")
-@click.option("--output", "-o", type=click.Path(), default=None, help="Optional file path to write OverlayPlan JSON.")
+@click.option(
+    "--json", "as_json", is_flag=True, default=False, help="Emit raw OverlayPlan JSON to stdout."
+)
+@click.option(
+    "--output",
+    "-o",
+    type=click.Path(),
+    default=None,
+    help="Optional file path to write OverlayPlan JSON.",
+)
 @click.option("--task-id", "-t", default="VEAS-04", show_default=True)
 def plan_overlays(
     enabled: bool | None,
@@ -850,19 +1214,35 @@ def plan_overlays(
     "--profile",
     "--preset",
     "preset",
-    type=click.Choice(["social_1080p", "web_4k", "cinema_master", "prores_hq"], case_sensitive=False),
+    type=click.Choice(
+        ["social_1080p", "web_4k", "cinema_master", "prores_hq"], case_sensitive=False
+    ),
     default="social_1080p",
     show_default=True,
     help="Mastering output preset.",
 )
-@click.option("--lufs", type=float, default=None, help="Override target integrated loudness (LUFS).")
+@click.option(
+    "--lufs", type=float, default=None, help="Override target integrated loudness (LUFS)."
+)
 @click.option("--sharpen/--no-sharpen", default=True, show_default=True)
 @click.option("--cas/--unsharp", "use_cas", default=True, show_default=True)
 @click.option("--width", type=int, default=1920, show_default=True)
 @click.option("--height", type=int, default=1080, show_default=True)
 @click.option("--fps", type=float, default=30.0, show_default=True)
-@click.option("--json", "as_json", is_flag=True, default=False, help="Emit raw ProductionMasterPlan JSON to stdout.")
-@click.option("--output", "-o", type=click.Path(), default=None, help="Optional file path to write ProductionMasterPlan JSON.")
+@click.option(
+    "--json",
+    "as_json",
+    is_flag=True,
+    default=False,
+    help="Emit raw ProductionMasterPlan JSON to stdout.",
+)
+@click.option(
+    "--output",
+    "-o",
+    type=click.Path(),
+    default=None,
+    help="Optional file path to write ProductionMasterPlan JSON.",
+)
 @click.option("--task-id", "-t", default="VEAS-04", show_default=True)
 def master_plan(
     preset: str,
@@ -913,9 +1293,7 @@ def master_plan(
         click.echo(plan.model_dump_json(indent=2))
         return
 
-    click.echo(
-        f"ProductionMasterPlan [{plan.task_id}] preset={plan.preset} passed={plan.passed}"
-    )
+    click.echo(f"ProductionMasterPlan [{plan.task_id}] preset={plan.preset} passed={plan.passed}")
     click.echo(f"  vf: {plan.video_filter_chain}")
     click.echo(f"  af: {plan.audio_filter_chain}")
     click.echo(f"  args: {' '.join(plan.ffmpeg_encode_args)}")

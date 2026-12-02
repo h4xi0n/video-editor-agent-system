@@ -69,9 +69,15 @@ def audit_transition_audio(
     sample_rate: int = 16000,
     mock_loudness: Optional[str] = None,
 ) -> QCAuditReport:
-    """Audit rendered transition SFX for frame-exact sync, window collisions, and true peak."""
+    """Audit rendered transition SFX for frame-exact sync, window collisions, and true peak.
+
+    Only `edit_type == "transition"` directives with active SFX specs are audited;
+    `hard_cut`, `j_cut`, and `l_cut` boundaries are skipped.
+    """
     sfx_directives = [
-        d for d in transition_plan.directives if d.sfx is not None and d.sfx.preset != "none"
+        d
+        for d in transition_plan.directives
+        if d.edit_type == "transition" and d.sfx is not None and d.sfx.preset != "none"
     ]
     if not sfx_directives:
         metrics = TransitionAudioQCMetrics(

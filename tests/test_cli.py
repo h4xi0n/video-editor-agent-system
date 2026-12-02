@@ -165,9 +165,7 @@ def test_veas_detect_slowmo_cli(monkeypatch, tmp_path):
 
     runner = CliRunner()
     out_file = tmp_path / "slowmo.json"
-    result = runner.invoke(
-        main_cli, ["detect-slowmo", str(clip), "--json", "-o", str(out_file)]
-    )
+    result = runner.invoke(main_cli, ["detect-slowmo", str(clip), "--json", "-o", str(out_file)])
     assert result.exit_code == 0
     parsed = json.loads(result.output)
     assert parsed["task_id"] == "CLI-SLOW"
@@ -226,7 +224,16 @@ def test_veas_build_storyline_cli(monkeypatch, tmp_path):
     out_file = tmp_path / "story.json"
     result = runner.invoke(
         main_cli,
-        ["build-storyline", "--clips", str(clip), "--music", str(track), "--json", "-o", str(out_file)],
+        [
+            "build-storyline",
+            "--clips",
+            str(clip),
+            "--music",
+            str(track),
+            "--json",
+            "-o",
+            str(out_file),
+        ],
     )
     assert result.exit_code == 0
     parsed = json.loads(result.output)
@@ -282,7 +289,17 @@ def test_veas_plan_transitions_cli(monkeypatch, tmp_path):
     out_file = tmp_path / "transitions.json"
     result = runner.invoke(
         main_cli,
-        ["plan-transitions", str(clip1), str(clip2), "--enabled", "--preset", "dissolve", "--json", "-o", str(out_file)],
+        [
+            "plan-transitions",
+            str(clip1),
+            str(clip2),
+            "--enabled",
+            "--preset",
+            "dissolve",
+            "--json",
+            "-o",
+            str(out_file),
+        ],
     )
     assert result.exit_code == 0
     parsed = json.loads(result.output)
@@ -297,7 +314,16 @@ def test_veas_plan_effects_cli(tmp_path):
     out_file = tmp_path / "effects.json"
     result = runner.invoke(
         main_cli,
-        ["plan-effects", "--effect", "film_grain", "--effect", "vignette", "--json", "-o", str(out_file)],
+        [
+            "plan-effects",
+            "--effect",
+            "film_grain",
+            "--effect",
+            "vignette",
+            "--json",
+            "-o",
+            str(out_file),
+        ],
     )
     assert result.exit_code == 0
     parsed = json.loads(result.output)
@@ -363,7 +389,18 @@ def test_veas_plan_overlays_cli(tmp_path):
     out_file = tmp_path / "overlays.json"
     result = runner.invoke(
         main_cli,
-        ["plan-overlays", "--pip", "cam.mp4", "--watermark", "logo.png", "--lower-third", "Jane Doe", "--json", "-o", str(out_file)],
+        [
+            "plan-overlays",
+            "--pip",
+            "cam.mp4",
+            "--watermark",
+            "logo.png",
+            "--lower-third",
+            "Jane Doe",
+            "--json",
+            "-o",
+            str(out_file),
+        ],
     )
     assert result.exit_code == 0
     parsed = json.loads(result.output)
@@ -457,3 +494,61 @@ def test_veas_plan_transitions_sfx_and_fetch_sfx_cli(monkeypatch, tmp_path):
     fetch_err = runner.invoke(main_cli, ["fetch-sfx", "whoosh", "--cache-dir", str(tmp_path)])
     assert fetch_err.exit_code != 0
     assert "429" in fetch_err.output
+
+
+def test_veas_decide_transitions_and_plan_transitions_editorial_cli(monkeypatch, tmp_path):
+    """VEAS-04 #10: CLI tests for decide-transitions and plan-transitions --editorial auto --backend auto."""
+    clip_a = tmp_path / "a.mp4"
+    clip_b = tmp_path / "b.mp4"
+    clip_a.write_bytes(b"a")
+    clip_b.write_bytes(b"b")
+    deltas_json = tmp_path / "deltas.json"
+    deltas_json.write_text("[0.85]", encoding="utf-8")
+
+    monkeypatch.setattr(
+        "veas.creative.crop_analyzer.CropAnalyzer._probe_dimensions",
+        lambda self, p: (1920, 1080, 4.0),
+    )
+
+    runner = CliRunner()
+    res_decide = runner.invoke(
+        main_cli,
+        [
+            "decide-transitions",
+            str(clip_a),
+            str(clip_b),
+            "--enabled",
+            "--editorial",
+            "auto",
+            "--backend",
+            "auto",
+            "--scene-deltas",
+            str(deltas_json),
+            "--json",
+        ],
+    )
+    assert res_decide.exit_code == 0
+    decided = json.loads(res_decide.output)
+    assert decided["enabled"] is True
+    assert decided["editorial_mode"] == "auto"
+    assert decided["directives"][0]["edit_type"] == "transition"
+    assert decided["directives"][0]["preset"] == "luma_fade"
+
+    res_plan_auto = runner.invoke(
+        main_cli,
+        [
+            "plan-transitions",
+            str(clip_a),
+            str(clip_b),
+            "--enabled",
+            "--editorial",
+            "auto",
+            "--backend",
+            "auto",
+            "--json",
+        ],
+    )
+    assert res_plan_auto.exit_code == 0
+    planned_auto = json.loads(res_plan_auto.output)
+    assert planned_auto["editorial_mode"] == "auto"
+    assert planned_auto["directives"][0]["edit_type"] == "hard_cut"

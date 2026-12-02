@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 from typing import Dict, List, Literal, Optional, Tuple, Union
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
 
 _HEX_COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
 
@@ -64,9 +64,7 @@ class AudioProfile(BaseModel):
         le=400.0,
         description="Estimated beats per minute (librosa.beat.beat_track)",
     )
-    beat_times: List[float] = Field(
-        description="Timestamps in seconds of detected beat onsets"
-    )
+    beat_times: List[float] = Field(description="Timestamps in seconds of detected beat onsets")
     spectral_centroid_mean: float = Field(
         ...,
         ge=0.0,
@@ -111,8 +109,7 @@ class MotionProfile(BaseModel):
     )
     motion_class: Literal["static", "gentle", "dynamic", "frantic"] = Field(
         description=(
-            "Classified motion tier: "
-            "static <1.0, gentle 1.0–5.0, dynamic 5.0–15.0, frantic >15.0"
+            "Classified motion tier: static <1.0, gentle 1.0–5.0, dynamic 5.0–15.0, frantic >15.0"
         )
     )
 
@@ -169,19 +166,14 @@ class ReferenceAnalysis(BaseModel):
     shot_boundaries: List[ShotBoundary]
     audio: AudioProfile
     motion: MotionProfile
-    palette: DominantPalette = Field(
-        description="Aggregate palette across all sampled frames"
-    )
+    palette: DominantPalette = Field(description="Aggregate palette across all sampled frames")
     avg_shot_duration_sec: float = Field(
         ...,
         gt=0.0,
         description="Mean shot duration — primary pacing signal",
     )
     cut_rhythm_class: Literal["slow", "moderate", "fast", "music-video"] = Field(
-        description=(
-            "Classified cut rhythm: "
-            "slow >8s, moderate 4–8s, fast 2–4s, music-video <2s"
-        )
+        description=("Classified cut rhythm: slow >8s, moderate 4–8s, fast 2–4s, music-video <2s")
     )
 
 
@@ -278,9 +270,7 @@ class SubtitleStyleProfile(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    animation: Literal[
-        "word-reveal", "fade", "kinetic-bounce", "typewriter", "none"
-    ]
+    animation: Literal["word-reveal", "fade", "kinetic-bounce", "typewriter", "none"]
     font_size_scale: float = Field(
         ...,
         gt=0.0,
@@ -512,6 +502,12 @@ class StorylinePlan(BaseModel):
 # VEAS-03: Cinematic Transitions, Cinematic Effects & Smart Crop
 # ---------------------------------------------------------------------------
 
+CutEditType = Literal["hard_cut", "j_cut", "l_cut", "transition"]
+
+TransitionBackend = Literal["ffmpeg_xfade", "ffmpeg_custom", "moderngl_glsl", "opencv_flow"]
+
+EditorialMode = Literal["auto", "uniform"]
+
 TransitionPresetName = Literal[
     "dissolve",
     "smoothleft",
@@ -524,6 +520,13 @@ TransitionPresetName = Literal[
     "whip_pan",
     "luma_fade",
     "flare_leak",
+    "cross_zoom",
+    "directional_warp",
+    "glitch_displace",
+    "linear_blur",
+    "hblur",
+    "pixelize",
+    "diag_wipe",
 ]
 
 TransitionSfxPresetName = Literal[
@@ -584,20 +587,60 @@ class FlareSpec(BaseModel):
     asset_path: Optional[Path] = None
 
 
+class BoundarySignals(BaseModel):
+    """Per-boundary editorial signals used by TransitionDecider."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    boundary_index: int = Field(default=0, ge=0)
+    act_boundary: bool = False
+    scene_delta: float = Field(default=0.0, ge=0.0, le=1.0)
+    beat_strength: float = Field(default=0.0, ge=0.0, le=1.0)
+    motion_magnitude: float = Field(default=0.0, ge=0.0)
+    left_trailing_speech: bool = False
+    right_leading_speech: bool = False
+
+
 class TransitionDirective(BaseModel):
-    """A single planned transition between two adjacent timeline segments."""
+    """A single planned cut or transition between two adjacent timeline segments."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     from_segment_id: str = Field(min_length=1)
     to_segment_id: str = Field(min_length=1)
+    edit_type: CutEditType = "transition"
+    backend: TransitionBackend = "ffmpeg_xfade"
     preset: TransitionPresetName = "dissolve"
-    duration_sec: float = Field(..., gt=0.0, le=5.0)
+    duration_sec: float = Field(..., ge=0.0, le=5.0)
     offset_sec: float = Field(..., ge=0.0, description="FFmpeg xfade offset in seconds")
     audio_curve: AcrossfadeCurve = "tri"
+    audio_lead_sec: float = Field(default=0.0, ge=0.0, le=3.0)
+    audio_linger_sec: float = Field(default=0.0, ge=0.0, le=3.0)
     beat_snapped: bool = False
+    decision_rationale: Optional[str] = None
+    decision_confidence: float = Field(default=1.0, ge=0.0, le=1.0)
     sfx: Optional[TransitionSfxSpec] = None
     flare: Optional[FlareSpec] = None
+
+    @model_validator(mode="after")
+    def validate_edit_type_invariants(self) -> TransitionDirective:
+        if self.edit_type == "hard_cut":
+            if self.duration_sec != 0.0:
+                raise ValueError("hard_cut directive must have duration_sec == 0.0")
+            if self.audio_lead_sec != 0.0 or self.audio_linger_sec != 0.0:
+                raise ValueError(
+                    "hard_cut directive must have zero audio_lead_sec/audio_linger_sec"
+                )
+        elif self.edit_type == "transition":
+            if self.duration_sec <= 0.0:
+                raise ValueError("transition directive must have duration_sec > 0.0")
+        elif self.edit_type == "j_cut":
+            if self.audio_lead_sec <= 0.0:
+                raise ValueError("j_cut directive must have audio_lead_sec > 0.0")
+        elif self.edit_type == "l_cut":
+            if self.audio_linger_sec <= 0.0:
+                raise ValueError("l_cut directive must have audio_linger_sec > 0.0")
+        return self
 
 
 class TransitionPlan(BaseModel):
@@ -607,9 +650,28 @@ class TransitionPlan(BaseModel):
 
     task_id: str = Field(default="VEAS-03", min_length=1)
     enabled: bool = False
+    editorial_mode: EditorialMode = "uniform"
     directives: List[TransitionDirective] = Field(default_factory=list)
     total_overlap_sec: float = Field(default=0.0, ge=0.0)
     effective_duration_sec: float = Field(..., ge=0.0)
+
+    @computed_field
+    @property
+    def hard_cut_count(self) -> int:
+        """Number of hard_cut directives in this plan."""
+        return sum(1 for d in self.directives if d.edit_type == "hard_cut")
+
+    @computed_field
+    @property
+    def split_edit_count(self) -> int:
+        """Number of J-cut and L-cut split-edit directives in this plan."""
+        return sum(1 for d in self.directives if d.edit_type in ("j_cut", "l_cut"))
+
+    @computed_field
+    @property
+    def transition_count(self) -> int:
+        """Number of overlapping transition directives in this plan."""
+        return sum(1 for d in self.directives if d.edit_type == "transition")
 
     @model_validator(mode="after")
     def validate_opt_in_gate(self) -> TransitionPlan:
@@ -848,13 +910,9 @@ class OverlayDirective(BaseModel):
                 f"end_sec ({self.end_sec}) must be strictly greater than start_sec ({self.start_sec})"
             )
         if self.overlay_type in ("pip", "watermark", "blend_fx") and not self.source_path:
-            raise ValueError(
-                f"overlay_type='{self.overlay_type}' requires a non-empty source_path"
-            )
+            raise ValueError(f"overlay_type='{self.overlay_type}' requires a non-empty source_path")
         if self.overlay_type == "lower_third" and not self.source_path and not self.text:
-            raise ValueError(
-                "overlay_type='lower_third' requires either source_path or text"
-            )
+            raise ValueError("overlay_type='lower_third' requires either source_path or text")
         if self.position == "custom" and (self.custom_x is None or self.custom_y is None):
             raise ValueError("position='custom' requires both custom_x and custom_y")
         return self

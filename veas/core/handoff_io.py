@@ -19,7 +19,9 @@ def read_handoff(file_path: Path) -> HandoffBrief:
         Complies with MAS handoff protocols, extracting header key-values (TASK_ID,
         MODE, TIER, TARGET_AGENT, SPAWN_STATUS, MODEL_CLASS), asterisk/hyphen-delimited
         bulleted lists (DOCS, CONTEXT), and zero-token boolean flags (AUDIO_SYNC,
-        COLOR_GRADE, SIDECHAIN_DUCK, SUBTITLES, VERTICAL_REFRAME, RUN_QC, REMEDIATION).
+        COLOR_GRADE, SIDECHAIN_DUCK, SUBTITLES, VERTICAL_REFRAME, RUN_QC, REMEDIATION,
+        TRANSITION_DECIDE, CINEMATIC_TRANSITIONS, CINEMATIC_EFFECTS, SMART_CROP,
+        PHOTO_INTEGRATION, OVERLAY_ENABLED, PRODUCTION_MASTER).
     """
     text = file_path.read_text(encoding="utf-8")
 
@@ -85,6 +87,7 @@ def read_handoff(file_path: Path) -> HandoffBrief:
     vertical_reframe = get_bool("VERTICAL_REFRAME") or get_bool("VERT")
     run_qc = get_bool("RUN_QC") or get_bool("QC")
     remediation = get_bool("REMEDIATION") or get_bool("REM")
+    transition_decide = get_bool("TRANSITION_DECIDE")
     cinematic_transitions = get_bool("CINEMATIC_TRANSITIONS") or get_bool("TRANSITIONS")
     cinematic_effects = get_bool("CINEMATIC_EFFECTS") or get_bool("EFFECTS")
     smart_crop = get_bool("SMART_CROP") or get_bool("CROP")
@@ -116,6 +119,7 @@ def read_handoff(file_path: Path) -> HandoffBrief:
         vertical_reframe=vertical_reframe,
         run_qc=run_qc,
         remediation=remediation,
+        transition_decide=transition_decide,
         cinematic_transitions=cinematic_transitions,
         cinematic_effects=cinematic_effects,
         smart_crop=smart_crop,
@@ -181,6 +185,8 @@ def write_handoff(brief: HandoffBrief, file_path: Path) -> Path:
         lines.append("RUN_QC: yes")
     if brief.remediation:
         lines.append("REMEDIATION: yes")
+    if brief.transition_decide:
+        lines.append("TRANSITION_DECIDE: yes")
     if brief.cinematic_transitions:
         lines.append("CINEMATIC_TRANSITIONS: yes")
     if brief.cinematic_effects:

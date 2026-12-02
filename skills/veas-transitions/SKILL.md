@@ -10,7 +10,9 @@ Specialist agent for planning and compiling strictly opt-in cinematic video (`xf
 
 ## Responsibilities
 
-- Run `veas plan-transitions <paths...> --enabled --preset <preset> --json` to generate a `TransitionPlan` with safety-clamped durations and recursive `xfade` offsets.
+- Run `veas plan-transitions <paths...> --enabled --preset <preset> --editorial <auto|uniform> --backend <auto|ffmpeg|moderngl|opencv> --json` to generate a `TransitionPlan` with safety-clamped durations and recursive `xfade` offsets.
+- Support Tier A `xfade=transition=custom:expr=...` (`luma_fade` smoothstep luminance wipe, `whip_pan` eased directional wipe) and split-edit `j_cut` / `l_cut` audio overlap (`acrossfade` + `apad`) without video/audio offset drift.
+- Support optional Tier B `moderngl` (`gl-transitions` MIT/BSD shaders) and OpenCV Farneback (`opencv_flow`) backends with deterministic fallback to Tier A (`ffmpeg_custom` / `ffmpeg_xfade`) when GPU/optional extras are unavailable.
 - Support optical `flare_leak` transitions (`FlareSpec`: procedural `gblur` + `colorbalance` + `blend=all_mode=screen`, or `--flare-asset` `scale2ref` overlay) strictly on `[vconcat]`.
 - Support opt-in transition SFX (`--sfx`, `--sfx-preset`, `--sfx-path`, `--sfx-gain-db`) attaching `TransitionSfxSpec` (`whoosh_soft`, `whoosh_whip`, `riser`, `impact_sub`, `flare_shimmer`).
 - Snap transition offsets to `beat_times` when an audio beat map is available, without violating `0 <= offset_sec` or `duration_sec <= 0.45 * min(D_i, D_{i+1})`.
@@ -20,5 +22,5 @@ Specialist agent for planning and compiling strictly opt-in cinematic video (`xf
 ## Rules
 
 - **Strict Opt-In Gate:** Never inject transitions unless explicitly requested (`enabled=True`, `--enabled`, or `HandoffBrief.cinematic_transitions=True`). When disabled, emit an empty `TransitionPlan` and preserve standard `concat`.
-- Never allow `ExecutionMode.STREAM_COPY` when `transition_plan.enabled` is `True` and `directives` is non-empty.
+- Never allow `ExecutionMode.STREAM_COPY` when `transition_plan.enabled` contains `j_cut`, `l_cut`, or `transition` directives (`hard_cut`-only plans remain `STREAM_COPY`-eligible).
 - Report completion with `DONE`.

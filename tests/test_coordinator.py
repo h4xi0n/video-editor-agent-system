@@ -318,3 +318,27 @@ def test_route_veas04_flags_and_handoff_roundtrip(tmp_path):
     assert machine.handoff.photo_integration is True
     assert machine.handoff.overlay_enabled is True
     assert machine.handoff.production_master is True
+
+
+def test_route_transition_decide_before_cinematic_transitions(tmp_path):
+    """VEAS-04 #2: transition_decide routes to veas-transition-decider before cinematic_transitions."""
+    brief = HandoffBrief(
+        task_id="T-DECIDE-ROUTE",
+        target_agent="veas-coordinator",
+        goal="Decide editorial cut boundaries",
+        deliverable="TransitionPlan",
+        transition_decide=True,
+        cinematic_transitions=True,
+    )
+    assert evaluate_routing_predicates(brief) == "veas-transition-decider"
+
+    handoff_file = tmp_path / "T-DECIDE-ROUTE.md"
+    write_handoff(brief, handoff_file)
+    loaded = read_handoff(handoff_file)
+    assert loaded.transition_decide is True
+    assert loaded.cinematic_transitions is True
+
+    machine = CoordinatorStateMachine(task_id="FWD-DECIDE", workspace_root=tmp_path)
+    machine.handoff = machine.handoff.model_copy(update={"transition_decide": True})
+    machine.transition_next_tier("veas-transition-decider")
+    assert machine.handoff.transition_decide is True

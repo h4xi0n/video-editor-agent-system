@@ -282,7 +282,9 @@ def test_veas03_transition_sfx_and_flare_models():
     assert d_default.sfx is None
     assert d_default.flare is None
 
-    sfx = TransitionSfxSpec(preset="whoosh_whip", peak_offset_sec=0.15, gain_db=-4.5, duration_sec=0.35)
+    sfx = TransitionSfxSpec(
+        preset="whoosh_whip", peak_offset_sec=0.15, gain_db=-4.5, duration_sec=0.35
+    )
     flare = FlareSpec(mode="procedural", intensity=0.7, warmth=0.4)
     d_flare = TransitionDirective(
         from_segment_id="seg_00",
@@ -318,3 +320,97 @@ def test_veas03_transition_sfx_and_flare_models():
     assert qc_metrics.true_peak_max_dbtp == -1.0
     with pytest.raises(ValidationError):
         qc_metrics.collisions_count = 1  # type: ignore[misc]
+
+
+def test_veas04_transition_directive_and_boundary_signals():
+    """VEAS-04 #1: TransitionDirective edit_type invariants, TransitionPlan counts, and BoundarySignals."""
+    from veas.models.creative import BoundarySignals, TransitionDirective, TransitionPlan
+
+    hc = TransitionDirective(
+        from_segment_id="s0",
+        to_segment_id="s1",
+        edit_type="hard_cut",
+        duration_sec=0.0,
+        offset_sec=3.0,
+    )
+    assert hc.edit_type == "hard_cut"
+
+    jc = TransitionDirective(
+        from_segment_id="s1",
+        to_segment_id="s2",
+        edit_type="j_cut",
+        duration_sec=0.0,
+        offset_sec=6.0,
+        audio_lead_sec=0.8,
+    )
+    lc = TransitionDirective(
+        from_segment_id="s2",
+        to_segment_id="s3",
+        edit_type="l_cut",
+        duration_sec=0.0,
+        offset_sec=9.0,
+        audio_linger_sec=0.7,
+    )
+    tr = TransitionDirective(
+        from_segment_id="s3",
+        to_segment_id="s4",
+        edit_type="transition",
+        backend="ffmpeg_custom",
+        preset="luma_fade",
+        duration_sec=0.5,
+        offset_sec=11.5,
+    )
+
+    plan = TransitionPlan(
+        task_id="VEAS-04",
+        enabled=True,
+        editorial_mode="auto",
+        directives=[hc, jc, lc, tr],
+        total_overlap_sec=0.5,
+        effective_duration_sec=14.5,
+    )
+    assert plan.hard_cut_count == 1
+    assert plan.split_edit_count == 2
+    assert plan.transition_count == 1
+
+    # Invalid combinations rejected by @model_validator
+    with pytest.raises(ValidationError):
+        TransitionDirective(
+            from_segment_id="s0",
+            to_segment_id="s1",
+            edit_type="hard_cut",
+            duration_sec=0.5,
+            offset_sec=3.0,
+        )
+    with pytest.raises(ValidationError):
+        TransitionDirective(
+            from_segment_id="s0",
+            to_segment_id="s1",
+            edit_type="transition",
+            duration_sec=0.0,
+            offset_sec=3.0,
+        )
+    with pytest.raises(ValidationError):
+        TransitionDirective(
+            from_segment_id="s0",
+            to_segment_id="s1",
+            edit_type="j_cut",
+            duration_sec=0.0,
+            offset_sec=3.0,
+            audio_lead_sec=0.0,
+        )
+    with pytest.raises(ValidationError):
+        TransitionDirective(
+            from_segment_id="s0",
+            to_segment_id="s1",
+            edit_type="l_cut",
+            duration_sec=0.0,
+            offset_sec=3.0,
+            audio_linger_sec=0.0,
+        )
+
+    sig = BoundarySignals(act_boundary=True, scene_delta=0.8, beat_strength=0.9)
+    with pytest.raises(ValidationError):
+        sig.act_boundary = False  # type: ignore[misc]
+    with pytest.raises(ValidationError):
+        BoundarySignals(unknown_field=1)  # type: ignore[call-arg]

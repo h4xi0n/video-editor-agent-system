@@ -260,7 +260,9 @@ def test_compile_xfade_transitions(tmp_path):
             execution_mode=ExecutionMode.FRAME_ACCURATE,
         ),
     ]
-    plan = TransitionsEngine().plan_transitions(segs, enabled=True, preset="dissolve", duration_sec=0.5)
+    plan = TransitionsEngine().plan_transitions(
+        segs, enabled=True, preset="dissolve", duration_sec=0.5
+    )
     edl = TimelineEDL(task_id="XFADE-01", segments=segs, transition_plan=plan)
     cmd, _ = compile_timeline_filtergraph(edl, tmp_path)
     cmd_str = " ".join(cmd)
@@ -365,7 +367,9 @@ def test_compile_smart_crop_integration(tmp_path):
         window=CropWindow(x=0, y=0, width=1920, height=1080),
         ffmpeg_filter=None,
     )
-    cmd_noop = " ".join(compile_vertical_reframe(Path("in.mp4"), Path("out.mp4"), 1920, 1080, crop_result=noop))
+    cmd_noop = " ".join(
+        compile_vertical_reframe(Path("in.mp4"), Path("out.mp4"), 1920, 1080, crop_result=noop)
+    )
     assert "crop=" not in cmd_noop
     assert "scale=1920:1080" in cmd_noop
 
@@ -379,7 +383,9 @@ def test_compile_smart_crop_integration(tmp_path):
         window=CropWindow(x=800, y=0, width=608, height=1080),
         ffmpeg_filter="crop=608:1080:800:0",
     )
-    cmd_active = " ".join(compile_vertical_reframe(Path("in.mp4"), Path("out.mp4"), 1080, 1920, crop_result=active))
+    cmd_active = " ".join(
+        compile_vertical_reframe(Path("in.mp4"), Path("out.mp4"), 1080, 1920, crop_result=active)
+    )
     assert "crop=608:1080:800:0,scale=1080:1920" in cmd_active
 
 
@@ -601,3 +607,88 @@ def test_compile_transition_sfx_bus_and_loudnorm_without_audio_bed(tmp_path):
     assert script_path is not None
     assert script_path.exists()
     assert "-filter_complex_script" in long_cmd
+
+
+def test_compile_mixed_transition_and_hard_cut_stream_copy(tmp_path):
+    """VEAS-04 #8: hard_cut-only stays STREAM_COPY; mixed hard_cut+j_cut+l_cut+transition compiles cleanly."""
+    from veas.models.creative import FlareSpec, TransitionDirective, TransitionPlan
+
+    segs = [
+        VideoSegment(
+            segment_id=f"seg_{i:02d}",
+            source_path=Path(f"clip_{i}.mp4"),
+            in_point_sec=0.0,
+            out_point_sec=4.0,
+            execution_mode=ExecutionMode.STREAM_COPY,
+        )
+        for i in range(4)
+    ]
+
+    # 1. hard_cut-only plan preserves STREAM_COPY
+    hc_plan = TransitionPlan(
+        task_id="HC-COPY",
+        enabled=True,
+        editorial_mode="auto",
+        directives=[
+            TransitionDirective(
+                from_segment_id=f"seg_{i:02d}",
+                to_segment_id=f"seg_{i + 1:02d}",
+                edit_type="hard_cut",
+                duration_sec=0.0,
+                offset_sec=4.0 * (i + 1),
+            )
+            for i in range(3)
+        ],
+        total_overlap_sec=0.0,
+        effective_duration_sec=16.0,
+    )
+    hc_edl = TimelineEDL(task_id="HC-COPY", segments=segs, transition_plan=hc_plan)
+    hc_cmd, _ = compile_timeline_filtergraph(hc_edl, tmp_path)
+    assert "-c" in hc_cmd and "copy" in hc_cmd
+
+    # 2. Mixed hard_cut + j_cut + l_cut + transition + flare_leak forces FRAME_ACCURATE
+    mixed_plan = TransitionPlan(
+        task_id="MIXED",
+        enabled=True,
+        editorial_mode="auto",
+        directives=[
+            TransitionDirective(
+                from_segment_id="seg_00",
+                to_segment_id="seg_01",
+                edit_type="hard_cut",
+                duration_sec=0.0,
+                offset_sec=4.0,
+            ),
+            TransitionDirective(
+                from_segment_id="seg_01",
+                to_segment_id="seg_02",
+                edit_type="j_cut",
+                duration_sec=0.0,
+                offset_sec=8.0,
+                audio_lead_sec=0.8,
+            ),
+            TransitionDirective(
+                from_segment_id="seg_02",
+                to_segment_id="seg_03",
+                edit_type="transition",
+                backend="ffmpeg_custom",
+                preset="luma_fade",
+                duration_sec=0.5,
+                offset_sec=11.5,
+                flare=FlareSpec(mode="procedural", intensity=0.5),
+            ),
+        ],
+        total_overlap_sec=0.5,
+        effective_duration_sec=15.5,
+    )
+    mixed_segs = [
+        s.model_copy(update={"execution_mode": ExecutionMode.FRAME_ACCURATE}) for s in segs
+    ]
+    mixed_edl = TimelineEDL(task_id="MIXED", segments=mixed_segs, transition_plan=mixed_plan)
+    mixed_cmd, _ = compile_timeline_filtergraph(mixed_edl, tmp_path)
+    cmd_str = " ".join(mixed_cmd)
+    assert "concat=n=2:v=1:a=0" in cmd_str
+    assert "acrossfade=d=0.800" in cmd_str
+    assert "apad=pad_dur=0.800" in cmd_str
+    assert "xfade=transition=custom:" in cmd_str
+    assert "blend=all_mode=screen" in cmd_str

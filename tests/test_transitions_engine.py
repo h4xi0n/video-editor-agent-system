@@ -167,7 +167,54 @@ def test_transitions_flare_leak_and_opt_in_sfx():
         assert d.sfx.gain_db == -4.0
 
     # Short clips clamp duration and sfx duration
-    short_plan = engine.plan_transitions(_make_segments([0.6, 0.6]), enabled=True, sfx_enabled=True, sfx_preset="whoosh_whip")
+    short_plan = engine.plan_transitions(
+        _make_segments([0.6, 0.6]), enabled=True, sfx_enabled=True, sfx_preset="whoosh_whip"
+    )
     assert short_plan.directives[0].duration_sec <= 0.45 * 0.6 + 1e-6
     assert short_plan.directives[0].sfx is not None
     assert short_plan.directives[0].sfx.preset == "whoosh_whip"
+
+
+def test_transitions_expanded_presets_and_tier_a_custom_expr():
+    """VEAS-04 #6: Expanded preset registry and Tier A xfade=transition=custom expressions."""
+    from veas.creative.transitions_engine import TRANSITION_PRESETS
+    from veas.models.creative import TransitionDirective
+
+    for name in (
+        "cross_zoom",
+        "directional_warp",
+        "glitch_displace",
+        "linear_blur",
+        "hblur",
+        "pixelize",
+        "diag_wipe",
+    ):
+        assert name in TRANSITION_PRESETS
+
+    engine = TransitionsEngine()
+    luma_dir = TransitionDirective(
+        from_segment_id="s0",
+        to_segment_id="s1",
+        edit_type="transition",
+        backend="ffmpeg_custom",
+        preset="luma_fade",
+        duration_sec=0.5,
+        offset_sec=2.5,
+    )
+    luma_filter = engine.build_xfade_filter(luma_dir, "v0", "v1", "vconcat")
+    assert "xfade=transition=custom:" in luma_filter
+    assert "expr='" in luma_filter
+    assert "lerp(A,B" in luma_filter
+
+    whip_dir = TransitionDirective(
+        from_segment_id="s0",
+        to_segment_id="s1",
+        edit_type="transition",
+        backend="ffmpeg_custom",
+        preset="whip_pan",
+        duration_sec=0.18,
+        offset_sec=2.82,
+    )
+    whip_filter = engine.build_xfade_filter(whip_dir, "v0", "v1", "vconcat")
+    assert "xfade=transition=custom:" in whip_filter
+    assert "expr='" in whip_filter

@@ -202,7 +202,9 @@ def test_audit_transition_audio_pass_desync_collision_and_peak(monkeypatch, tmp_
                 to_segment_id="seg_01",
                 duration_sec=0.50,
                 offset_sec=1.75,  # midpoint = 2.00
-                sfx=TransitionSfxSpec(preset="whoosh_soft", peak_offset_sec=0.25, duration_sec=0.50),
+                sfx=TransitionSfxSpec(
+                    preset="whoosh_soft", peak_offset_sec=0.25, duration_sec=0.50
+                ),
             )
         ],
         total_overlap_sec=0.5,
@@ -261,14 +263,18 @@ def test_audit_transition_audio_pass_desync_collision_and_peak(monkeypatch, tmp_
                 to_segment_id="seg_01",
                 duration_sec=0.40,
                 offset_sec=1.80,
-                sfx=TransitionSfxSpec(preset="whoosh_soft", peak_offset_sec=0.25, duration_sec=0.80),
+                sfx=TransitionSfxSpec(
+                    preset="whoosh_soft", peak_offset_sec=0.25, duration_sec=0.80
+                ),
             ),
             TransitionDirective(
                 from_segment_id="seg_01",
                 to_segment_id="seg_02",
                 duration_sec=0.40,
                 offset_sec=2.00,
-                sfx=TransitionSfxSpec(preset="whoosh_soft", peak_offset_sec=0.25, duration_sec=0.80),
+                sfx=TransitionSfxSpec(
+                    preset="whoosh_soft", peak_offset_sec=0.25, duration_sec=0.80
+                ),
             ),
         ],
         total_overlap_sec=0.8,
@@ -306,7 +312,9 @@ def test_run_qc_quartet_with_transition_plan(monkeypatch, tmp_path):
                 to_segment_id="seg_01",
                 duration_sec=0.50,
                 offset_sec=1.75,
-                sfx=TransitionSfxSpec(preset="whoosh_soft", peak_offset_sec=0.25, duration_sec=0.50),
+                sfx=TransitionSfxSpec(
+                    preset="whoosh_soft", peak_offset_sec=0.25, duration_sec=0.50
+                ),
             )
         ],
         total_overlap_sec=0.5,
@@ -320,9 +328,55 @@ def test_run_qc_quartet_with_transition_plan(monkeypatch, tmp_path):
         mock_avsync="pts_time:0.000",
         mock_color="[Parsed_signalstats_0] YAVG:120 YMIN:16 YMAX:235",
         mock_loudness="I: -14.0 LUFS\nTrue peak: -1.5 dBFS\nLRA: 5.0 LU",
-        mock_render={"has_moov_atom_at_start": True, "decode_errors_count": 0, "duration_delta_audio_video_ms": 2.0},
+        mock_render={
+            "has_moov_atom_at_start": True,
+            "decode_errors_count": 0,
+            "duration_delta_audio_video_ms": 2.0,
+        },
         transition_plan=plan,
     )
     assert status == AuditStatus.PASS
     assert len(reports) == 5
     assert AuditType.TRANSITION_AUDIO in reports
+
+
+def test_audit_transition_audio_skips_hard_cut_and_split_edits(monkeypatch, tmp_path):
+    """VEAS-04 #9: Mixed TransitionPlan with hard_cut/j_cut/l_cut without SFX passes QC."""
+    from veas.engine.qc.transition_audio import audit_transition_audio
+    from veas.models.creative import TransitionDirective, TransitionPlan
+
+    plan = TransitionPlan(
+        task_id="QC-MIXED-04",
+        enabled=True,
+        editorial_mode="auto",
+        directives=[
+            TransitionDirective(
+                from_segment_id="s0",
+                to_segment_id="s1",
+                edit_type="hard_cut",
+                duration_sec=0.0,
+                offset_sec=3.0,
+            ),
+            TransitionDirective(
+                from_segment_id="s1",
+                to_segment_id="s2",
+                edit_type="j_cut",
+                duration_sec=0.0,
+                offset_sec=6.0,
+                audio_lead_sec=0.8,
+            ),
+            TransitionDirective(
+                from_segment_id="s2",
+                to_segment_id="s3",
+                edit_type="l_cut",
+                duration_sec=0.0,
+                offset_sec=9.0,
+                audio_linger_sec=0.7,
+            ),
+        ],
+        total_overlap_sec=0.0,
+        effective_duration_sec=12.0,
+    )
+    report = audit_transition_audio(tmp_path / "dummy.mp4", "QC-MIXED-04", plan)
+    assert report.status == AuditStatus.PASS
+    assert report.measured_metrics["transitions_checked"] == 0

@@ -41,15 +41,18 @@ def compile_timeline_filtergraph(
     Compilation Architecture:
         1. Pure Stream Copy Optimization:
            If all segments specify STREAM_COPY and no aesthetic filters (color grade,
-           sidechain ducking, or burned-in subtitles) are active:
+           sidechain ducking, burned-in subtitles, visual effects, overlays, or
+           non-`hard_cut` transitions) are active:
            - Single-segment cuts use rapid fast-seek `-ss` / `-to` with `-c copy`.
            - Multi-segment cuts compile into an FFmpeg concat demuxer script with `-c copy`,
              achieving zero transcoding loss and near-instantaneous execution.
         2. Frame-Accurate Filtergraph Assembly:
            When aesthetic filters or custom segment speed factors are present, the compiler
            builds a complex multi-stage filtergraph:
-           - Video: `trim`, `setpts`, and concatenation into `[vconcat]` (plus optional `xfade` and `flare_leak` screen-blend).
-           - Audio: `atrim`, `asetpts`, `atempo`, and concatenation into `[aconcat]` (plus optional `acrossfade` and transition SFX `amix` bus).
+           - Video: `trim`, `setpts`, and concatenation into `[vconcat]` (plus mixed-cut
+             `hard_cut`/`j_cut`/`l_cut` `concat`, `xfade`, and `flare_leak` screen-blend).
+           - Audio: `atrim`, `asetpts`, `atempo`, and concatenation into `[aconcat]` (plus
+             split-edit `acrossfade`+`apad`, transition `acrossfade`, and SFX `amix` bus).
            - Color Grade: `eq` (contrast, brightness, saturation) and `lut3d` (3D LUT file).
            - Subtitles: `subtitles` filter with SSA force_style styling parameters.
            - Audio Bed Ducking: `volume` attenuation, `sidechaincompress` dynamic ducking,
@@ -65,29 +68,21 @@ def compile_timeline_filtergraph(
     scratch_dir.mkdir(parents=True, exist_ok=True)
 
     has_transitions = bool(
-        edl.transition_plan
-        and edl.transition_plan.enabled
-        and edl.transition_plan.directives
+        edl.transition_plan and edl.transition_plan.enabled and edl.transition_plan.directives
+    )
+    has_non_hard_cut_transitions = bool(
+        has_transitions
+        and edl.transition_plan
+        and any(d.edit_type != "hard_cut" for d in edl.transition_plan.directives)
     )
     has_visual_effects = bool(
-        edl.effects_plan
-        and edl.effects_plan.enabled
-        and edl.effects_plan.directives
+        edl.effects_plan and edl.effects_plan.enabled and edl.effects_plan.directives
     )
-    has_photos = bool(
-        edl.photo_plan
-        and edl.photo_plan.enabled
-        and edl.photo_plan.directives
-    )
+    has_photos = bool(edl.photo_plan and edl.photo_plan.enabled and edl.photo_plan.directives)
     has_overlays = bool(
-        edl.overlay_plan
-        and edl.overlay_plan.enabled
-        and edl.overlay_plan.directives
+        edl.overlay_plan and edl.overlay_plan.enabled and edl.overlay_plan.directives
     )
-    has_master = bool(
-        edl.production_master_plan
-        and edl.production_master_plan.enabled
-    )
+    has_master = bool(edl.production_master_plan and edl.production_master_plan.enabled)
 
     # 1. Determine if pure STREAM_COPY can be used
     is_pure_stream_copy = (
@@ -101,7 +96,7 @@ def compile_timeline_filtergraph(
         and edl.color_grade is None
         and edl.subtitles is None
         and (edl.audio_bed is None or not edl.audio_bed.ducking_enabled)
-        and not has_transitions
+        and not has_non_hard_cut_transitions
         and not has_visual_effects
         and not edl.crop_filter
         and not has_photos
@@ -271,12 +266,31 @@ def compile_timeline_filtergraph(
                 a_right = f"a{idx + 1}"
                 a_out = "aconcat" if idx == len(directives) - 1 else f"ax{idx + 1}"
 
-                filter_chains.append(
-                    transitions_engine.build_xfade_filter(directive, v_left, v_right, v_out)
-                )
-                filter_chains.append(
-                    transitions_engine.build_acrossfade_filter(directive, a_left, a_right, a_out)
-                )
+                if directive.edit_type == "hard_cut":
+                    filter_chains.append(f"[{v_left}][{v_right}]concat=n=2:v=1:a=0[{v_out}]")
+                    filter_chains.append(f"[{a_left}][{a_right}]concat=n=2:v=0:a=1[{a_out}]")
+                elif directive.edit_type in ("j_cut", "l_cut"):
+                    split_dur = (
+                        directive.audio_lead_sec
+                        if directive.edit_type == "j_cut"
+                        else directive.audio_linger_sec
+                    )
+                    filter_chains.append(f"[{v_left}][{v_right}]concat=n=2:v=1:a=0[{v_out}]")
+                    # Pad audio tail by split_dur so audio duration stays aligned with non-overlapped video concat
+                    filter_chains.append(
+                        f"[{a_left}][{a_right}]"
+                        f"acrossfade=d={split_dur:.3f}:c1={directive.audio_curve}:c2={directive.audio_curve},"
+                        f"apad=pad_dur={split_dur:.3f}[{a_out}]"
+                    )
+                else:
+                    filter_chains.append(
+                        transitions_engine.build_xfade_filter(directive, v_left, v_right, v_out)
+                    )
+                    filter_chains.append(
+                        transitions_engine.build_acrossfade_filter(
+                            directive, a_left, a_right, a_out
+                        )
+                    )
     else:
         concat_inputs = "".join(f"[v{i}][a{i}]" for i in range(n_segs))
         filter_chains.append(f"{concat_inputs}concat=n={n_segs}:v=1:a=1[vconcat][aconcat]")
@@ -287,7 +301,7 @@ def compile_timeline_filtergraph(
     if has_transitions and edl.transition_plan:
         flare_fx = effects_engine or EffectsEngine()
         for f_idx, directive in enumerate(edl.transition_plan.directives):
-            if directive.flare is None:
+            if directive.edit_type != "transition" or directive.flare is None:
                 continue
             start_t = directive.offset_sec
             end_t = directive.offset_sec + directive.duration_sec
@@ -334,9 +348,7 @@ def compile_timeline_filtergraph(
 
     # Global post-color visual effects
     if effects_engine and edl.effects_plan:
-        global_directives = [
-            d for d in edl.effects_plan.directives if d.scope == "global"
-        ]
+        global_directives = [d for d in edl.effects_plan.directives if d.scope == "global"]
         for g_idx, directive in enumerate(global_directives):
             fx_str = effects_engine.build_effect_filter(
                 directive,
@@ -383,9 +395,7 @@ def compile_timeline_filtergraph(
 
     # Production Master video finishing (BT.709 setparams + micro-sharpening)
     if has_master and edl.production_master_plan and edl.production_master_plan.video_filter_chain:
-        filter_chains.append(
-            f"{curr_v}{edl.production_master_plan.video_filter_chain}[vmaster]"
-        )
+        filter_chains.append(f"{curr_v}{edl.production_master_plan.video_filter_chain}[vmaster]")
         curr_v = "[vmaster]"
 
     # Transition SFX bus (mixed onto [aconcat] with normalize=0 to preserve base audio gain)
@@ -394,7 +404,7 @@ def compile_timeline_filtergraph(
         [
             d
             for d in edl.transition_plan.directives
-            if d.sfx is not None and d.sfx.preset != "none"
+            if d.edit_type == "transition" and d.sfx is not None and d.sfx.preset != "none"
         ]
         if has_transitions and edl.transition_plan
         else []
@@ -449,7 +459,11 @@ def compile_timeline_filtergraph(
                 f"{curr_a}[m_att]amix=inputs=2:duration=first:dropout_transition=2[a_mix]"
             )
 
-        if has_master and edl.production_master_plan and edl.production_master_plan.audio_filter_chain:
+        if (
+            has_master
+            and edl.production_master_plan
+            and edl.production_master_plan.audio_filter_chain
+        ):
             # Skip inline loudnorm so ProductionMaster applies unified loudnorm once
             curr_a = "[a_mix]"
         else:
@@ -463,9 +477,7 @@ def compile_timeline_filtergraph(
 
     # Production Master audio finishing (highpass + loudnorm + alimiter)
     if has_master and edl.production_master_plan and edl.production_master_plan.audio_filter_chain:
-        filter_chains.append(
-            f"{curr_a}{edl.production_master_plan.audio_filter_chain}[a_master]"
-        )
+        filter_chains.append(f"{curr_a}{edl.production_master_plan.audio_filter_chain}[a_master]")
         curr_a = "[a_master]"
 
     filter_complex_str = ";\n".join(filter_chains)

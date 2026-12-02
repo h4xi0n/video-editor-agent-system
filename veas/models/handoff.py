@@ -75,6 +75,7 @@ class HandoffBrief(BaseModel):
     smart_crop: bool = False
 
     # VEAS-04 routing predicate flags
+    transition_decide: bool = False
     photo_integration: bool = False
     overlay_enabled: bool = False
     production_master: bool = False
