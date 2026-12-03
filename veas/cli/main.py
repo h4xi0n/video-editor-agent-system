@@ -1991,11 +1991,23 @@ def look01_reel(
 
 
 def _resolve_local_skill_dirs() -> list[Path]:
-    """Return local skill directories when running inside a workspace with skills/."""
-    skills_root = Path("skills")
-    if not skills_root.is_dir():
-        return []
-    return [skills_root / "veas-director", skills_root / "veas"]
+    """Return skill directories for trend sidecar export without mutating site-packages.
+
+    Resolution order:
+    1. ``./skills`` in the current working directory.
+    2. ``~/.gemini/config/plugins/video-editor-agent-system/skills`` (installed Antigravity plugin).
+    3. ``~/.veas/skills`` user fallback directory.
+    """
+    candidates = [
+        Path("skills"),
+        Path.home() / ".gemini" / "config" / "plugins" / "video-editor-agent-system" / "skills",
+    ]
+    for root in candidates:
+        if root.is_dir():
+            return [root / "veas-director", root / "veas"]
+
+    fallback = Path.home() / ".veas" / "skills"
+    return [fallback / "veas-director", fallback / "veas"]
 
 
 def _resolve_audio_query(
@@ -2086,6 +2098,116 @@ def discover_audio(
     )
     if result.license_warning:
         click.echo(f"WARNING: {result.license_warning}", err=True)
+
+
+@cli.command("doctor")
+@click.option(
+    "--json",
+    "as_json",
+    is_flag=True,
+    default=False,
+    help="Emit DoctorReport JSON to stdout.",
+)
+def doctor_cmd(as_json: bool) -> None:
+    """Check Python, FFmpeg/FFprobe, optional extras, and IDE plugin targets."""
+    from veas.core.doctor import run_doctor
+
+    report = run_doctor()
+    if as_json:
+        click.echo(report.model_dump_json(indent=2))
+        return
+
+    click.echo(f"VEAS v{report.veas_version} (Python {report.python_version}, {report.platform})")
+    click.echo(
+        f"  ffmpeg:  {'OK' if report.ffmpeg_ok else 'MISSING'} ({report.ffmpeg_path or '-'})"
+    )
+    click.echo(
+        f"  ffprobe: {'OK' if report.ffprobe_ok else 'MISSING'} ({report.ffprobe_path or '-'})"
+    )
+    for hint in report.install_hints:
+        click.echo(f"  HINT: {hint}")
+
+    installed_extras = [k for k, v in report.installed_extras.items() if v]
+    click.echo(f"  extras:  {', '.join(installed_extras) if installed_extras else 'none'}")
+    click.echo("  IDE targets:")
+    for item in report.ide_targets:
+        status = "installed" if item.installed else "not installed"
+        if item.installed and item.version_skew:
+            status += f" (skew: {item.plugin_version or 'unmanaged'})"
+        elif item.installed and item.plugin_version:
+            status += f" (v{item.plugin_version})"
+        click.echo(f"    - {item.target}: {status} [{item.path}]")
+
+
+@cli.group("plugin")
+def plugin_group() -> None:
+    """Install or uninstall VEAS IDE plugins and skills without cloning."""
+
+
+@plugin_group.command("install")
+@click.option(
+    "--target",
+    type=click.Choice(
+        ["antigravity", "cursor", "claude", "codex", "windsurf", "copilot", "all"],
+        case_sensitive=False,
+    ),
+    default="antigravity",
+    show_default=True,
+    help="Target AI IDE or 'all' to install all 6 targets.",
+)
+@click.option(
+    "--workspace",
+    type=click.Path(file_okay=False, path_type=Path),
+    default=None,
+    help="Optional workspace directory for workspace-level IDE adapter files.",
+)
+@click.option(
+    "--force",
+    is_flag=True,
+    default=False,
+    help="Overwrite existing unmanaged directories, symlinks, or junctions.",
+)
+def plugin_install_cmd(target: str, workspace: Path | None, force: bool) -> None:
+    """Copy bundled VEAS plugin and skill assets to IDE directories."""
+    from veas.core.plugin_installer import IDE_TARGETS, PluginInstallError, install_plugin
+
+    targets = IDE_TARGETS if target.lower() == "all" else (target.lower(),)
+    for tgt in targets:
+        try:
+            res = install_plugin(tgt, workspace=workspace, force=force)  # type: ignore[arg-type]
+        except PluginInstallError as exc:
+            raise click.ClickException(str(exc)) from exc
+        click.echo(
+            f"Installed {res.target} v{res.plugin_version} -> {res.path} "
+            f"({len(res.installed_files)} files)"
+        )
+
+
+@plugin_group.command("uninstall")
+@click.option(
+    "--target",
+    type=click.Choice(
+        ["antigravity", "cursor", "claude", "codex", "windsurf", "copilot", "all"],
+        case_sensitive=False,
+    ),
+    default="antigravity",
+    show_default=True,
+    help="Target AI IDE or 'all' to uninstall all 6 targets.",
+)
+@click.option(
+    "--workspace",
+    type=click.Path(file_okay=False, path_type=Path),
+    default=None,
+    help="Optional workspace directory to remove workspace-level IDE adapter files.",
+)
+def plugin_uninstall_cmd(target: str, workspace: Path | None) -> None:
+    """Remove VEAS-managed plugin files and version stamps from IDE directories."""
+    from veas.core.plugin_installer import IDE_TARGETS, uninstall_plugin
+
+    targets = IDE_TARGETS if target.lower() == "all" else (target.lower(),)
+    for tgt in targets:
+        removed = uninstall_plugin(tgt, workspace=workspace)  # type: ignore[arg-type]
+        click.echo(f"Uninstalled {tgt}: removed {len(removed)} VEAS-managed files.")
 
 
 def main():

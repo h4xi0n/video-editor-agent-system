@@ -151,7 +151,37 @@ flowchart TD
 - **FFmpeg** `v5.0+` on `PATH` (`ffmpeg` & `ffprobe`)
 - **uv** (recommended fast Python package manager)
 
-### 1. Install
+### 1. Install (Zero-Clone Recommended)
+
+Install `veas` globally without cloning the repository using `uv` or `pipx`, then copy the bundled IDE plugins/skills and verify your environment:
+
+```powershell
+# Install VEAS CLI globally (zero-clone)
+uv tool install veas
+# Or with pipx:
+# pipx install veas
+# Or include optional capability extras:
+# uv tool install "veas[ai,scenes,creative]"
+
+# Install bundled skills & IDE adapters (copies files atomically; no symlinks/junctions)
+veas plugin install --target all
+# Or target a specific IDE (antigravity, cursor, claude, codex, windsurf, copilot)
+veas plugin install --target antigravity
+veas plugin install --target cursor --workspace "C:\path\to\project" --force
+
+# Verify Python, FFmpeg/FFprobe, installed extras, and IDE plugin targets
+veas doctor
+# Or emit machine-readable JSON:
+veas doctor --json
+
+# Cleanly remove VEAS-managed plugin files
+veas plugin uninstall --target antigravity
+```
+
+<details>
+<summary><strong>Alternative: Thin Transition Wrappers (<code>install.ps1</code> / <code>install.sh</code>) &amp; Editable Dev Install</strong></summary>
+
+`install.ps1` and `install.sh` are thin transition wrappers that ensure `uv` is installed, install `veas` (`uv pip install -e ".[dev]"` when run inside a cloned repo, or `uv tool install --upgrade veas` otherwise), and delegate to `veas plugin install` + `veas doctor` (without mutating `~/.gemini/config/config.json` or creating directory junctions).
 
 <table>
 <tr>
@@ -188,6 +218,8 @@ chmod +x install.sh
 </td>
 </tr>
 </table>
+
+</details>
 
 ### 2. Fast Single-Turn Operations (`veas-lite`)
 
@@ -228,7 +260,7 @@ veas assemble "Create a tutorial cut: remove dead air, sync studio mic, apply fi
 ## 📖 Full CLI Reference
 
 <details>
-<summary><strong>Click to expand all 20 <code>veas</code> commands and 4 <code>veas-lite</code> commands</strong></summary>
+<summary><strong>Click to expand all 22 <code>veas</code> commands and 4 <code>veas-lite</code> commands</strong></summary>
 
 <br />
 
@@ -430,6 +462,13 @@ veas qc dist/master.mp4
 
 # 20. Check workspace workflow status
 veas status
+
+# 21. Check Python, FFmpeg/FFprobe, installed extras, and IDE plugin targets
+veas doctor [--json]
+
+# 22. Install or uninstall bundled VEAS IDE plugins & skills (zero-clone)
+veas plugin install [--target antigravity|cursor|claude|codex|windsurf|copilot|all] [--workspace PATH] [--force]
+veas plugin uninstall [--target antigravity|cursor|claude|codex|windsurf|copilot|all] [--workspace PATH]
 ```
 
 ### Fast Single-Turn Mode (`veas-lite`)
@@ -527,38 +566,40 @@ Supplying a reference clip allows VEAS to extract visual rhythm, acoustic cadenc
 
 <br />
 
-VEAS ships native adapter manifests, rules, and skill links so any major agentic IDE or CLI can orchestrate its 6-tier post-production pipeline:
+VEAS bundles its IDE adapters, rules, and skills inside the Python wheel (`veas/ide_assets/`) so any major agentic IDE or CLI can orchestrate its 6-tier post-production pipeline without cloning the repository:
 
-| AI Agent System | Adapter Files & Locations | Installer Target (`-Target` / `--target`) |
+| AI Agent System | Adapter Files & Locations | Target (`--target` / `-Target`) |
 | :--- | :--- | :--- |
-| **Antigravity** | `plugin.json`, `skills/`, `rules/` (linked to `~/.gemini/config/plugins/video-editor-agent-system`) | `antigravity` |
+| **Antigravity** | `plugin.json`, `skills/`, `rules/AGENTS.md`, `assets/logo.svg` (copied to `~/.gemini/config/plugins/video-editor-agent-system`) | `antigravity` |
 | **Claude Code** | `CLAUDE.md` + `.claude-plugin/plugin.json` + `~/.claude/skills/` | `claude` |
 | **Cursor** | `.cursor/rules/veas.mdc` + `.cursor/commands/` (`veas.md`, `veas-lite.md`) + `~/.cursor/skills/` | `cursor` |
-| **OpenAI Codex CLI** | `AGENTS.md` + `skills/` (linked to `~/.codex/skills/`) | `codex` |
-| **Windsurf** | `.windsurfrules` (copied into `-Workspace` / `--workspace`) | `windsurf` |
-| **Cline** | `.clinerules` (copied into `-Workspace` / `--workspace`) | `all` (via `-Workspace` / `--workspace`) |
-| **GitHub Copilot** | `.github/copilot-instructions.md` (copied into `-Workspace` / `--workspace`) | `copilot` |
+| **OpenAI Codex CLI** | `AGENTS.md` + `~/.codex/skills/` | `codex` |
+| **Windsurf** | `~/.codeium/windsurf/skills/` + `.windsurfrules` (copied into `--workspace` when set) | `windsurf` |
+| **GitHub Copilot** | `~/.copilot/skills/` + `.github/copilot-instructions.md` (copied into `--workspace` when set) | `copilot` |
+| **Cline** | `.clinerules` (copied into `--workspace` when set) | `all` (via `--workspace`) |
 
-Use `-Target all` (default) to configure all supported targets, and pass `-Workspace <path>` (`--workspace <path>`) with optional `-Force` (`--force`) to copy workspace-level adapters into an external project.
+`veas plugin install --target <target>` copies bundled assets atomically (never symlinks or NTFS junctions), stamps `.veas-plugin-version`, and never reads or mutates `~/.gemini/config/config.json`. Existing unmanaged directories or symlinks/junctions are preserved unless `--force` is passed. Use `--target all` to install all 6 IDE targets, and `--workspace <path>` to copy workspace-level adapter files into an external project.
 
 ### Project Structure
 
 ```text
 VEAS/
 ├── veas/
-│   ├── cli/          # main.py (veas), lite.py (veas-lite)
-│   ├── core/         # coordinator.py, handoff_io.py, remediation.py
+│   ├── cli/          # main.py (veas, doctor, plugin), lite.py (veas-lite)
+│   ├── core/         # coordinator.py, doctor.py, plugin_assets.py, plugin_installer.py, handoff_io.py, remediation.py
 │   ├── creative/     # Creative Intelligence, LUTs, GLSL shaders, SFX, Look 01
 │   ├── engine/       # audio_sync.py, filtergraph.py, runner.py, qc/
-│   ├── models/       # Pydantic v2 contracts (edl, handoff, manifest, probe, qc, creative, treatment)
+│   ├── models/       # Pydantic v2 contracts (edl, handoff, manifest, probe, qc, creative, treatment, distribution)
 │   └── utils/        # atomic.py, hardware.py, headroom.py, paths.py
 ├── skills/           # Specialist SKILL.md definitions & learned_trends sidecars
-├── rules/            # Universal agent rules
+├── rules/            # Universal agent rules (AGENTS.md)
+├── assets/           # Plugin logo (logo.svg)
 ├── docs/images/      # README visual assets
-├── tests/            # 384 unit & integration tests across 33 modules
-├── install.ps1       # Windows installer
-├── install.sh        # Linux / macOS installer
-└── pyproject.toml    # Hatchling build config, 10 optional extras & ruff/pytest settings
+├── tests/            # Unit & integration tests (incl. test_distribution.py)
+├── plugin.json       # Antigravity plugin manifest
+├── install.ps1       # Windows thin transition wrapper -> uv + veas plugin install
+├── install.sh        # Linux / macOS thin transition wrapper -> uv + veas plugin install
+└── pyproject.toml    # Hatchling build config, wheel force-include, 10 optional extras & ruff/pytest settings
 ```
 
 </details>

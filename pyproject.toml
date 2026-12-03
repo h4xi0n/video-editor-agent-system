@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "veas"
-version = "1.0.0"
+version = "1.4.0"
 description = "Video Editor Agent System (VEAS) - Autonomous, Open-Source Prompt-Driven Multi-Agent Post-Production Framework"
 readme = "README.md"
 authors = [
@@ -75,6 +75,20 @@ artifacts = [
     "veas/creative/luts/*.cube",
     "veas/creative/luts/NOTICE",
 ]
+
+[tool.hatch.build.targets.wheel.force-include]
+"skills" = "veas/ide_assets/skills"
+"rules/AGENTS.md" = "veas/ide_assets/rules/AGENTS.md"
+"plugin.json" = "veas/ide_assets/plugin.json"
+"assets/logo.svg" = "veas/ide_assets/assets/logo.svg"
+".claude-plugin" = "veas/ide_assets/.claude-plugin"
+".cursor" = "veas/ide_assets/.cursor"
+".agents" = "veas/ide_assets/.agents"
+"AGENTS.md" = "veas/ide_assets/AGENTS.md"
+"CLAUDE.md" = "veas/ide_assets/CLAUDE.md"
+".windsurfrules" = "veas/ide_assets/.windsurfrules"
+".clinerules" = "veas/ide_assets/.clinerules"
+".github/copilot-instructions.md" = "veas/ide_assets/.github/copilot-instructions.md"
 
 [tool.ruff]
 line-length = 100

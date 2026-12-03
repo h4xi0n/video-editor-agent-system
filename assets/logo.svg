@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" fill="none">
+  <defs>
+    <linearGradient id="veas-bg" x1="0" y1="0" x2="128" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0F172A"/>
+      <stop offset="100%" stop-color="#1E293B"/>
+    </linearGradient>
+    <linearGradient id="veas-accent" x1="24" y1="24" x2="104" y2="104" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#F97316"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="24" fill="url(#veas-bg)"/>
+  <rect x="18" y="26" width="92" height="76" rx="12" stroke="url(#veas-accent)" stroke-width="6"/>
+  <path d="M54 46L84 64L54 82V46Z" fill="url(#veas-accent)"/>
+  <circle cx="32" cy="40" r="3.5" fill="#38BDF8"/>
+  <circle cx="32" cy="64" r="3.5" fill="#38BDF8"/>
+  <circle cx="32" cy="88" r="3.5" fill="#38BDF8"/>
+</svg>
