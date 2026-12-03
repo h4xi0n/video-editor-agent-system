@@ -10,7 +10,7 @@
 [![FFmpeg: 5.0+](https://img.shields.io/badge/FFmpeg-5.0%2B-007808?style=for-the-badge&logo=ffmpeg&logoColor=white)](https://ffmpeg.org/)
 [![Pydantic: v2](https://img.shields.io/badge/Pydantic-v2-E92063?style=for-the-badge&logo=pydantic&logoColor=white)](https://docs.pydantic.dev/)
 [![License: Proprietary (All Rights Reserved)](https://img.shields.io/badge/License-Proprietary%20%28All%20Rights%20Reserved%29-red?style=for-the-badge)](LICENSE)
-[![Tests: 384 passing](https://img.shields.io/badge/Tests-384%20passing-2ea44f?style=for-the-badge&logo=pytest&logoColor=white)](#running-tests)
+[![Tests: 400 passing](https://img.shields.io/badge/Tests-400%20passing-2ea44f?style=for-the-badge&logo=pytest&logoColor=white)](#running-tests)
 
 *Decoupling **creative intent** (narrative pacing, tone, and editorial direction) from **mechanical execution** (FFmpeg filtergraphs, sample-clock drift sync, 3D LUT color transforms, audio ducking, and broadcast QC).*
 
@@ -156,8 +156,10 @@ flowchart TD
 Install `veas` globally without cloning the repository using `uv` or `pipx`, then copy the bundled IDE plugins/skills and verify your environment:
 
 ```powershell
-# Install VEAS CLI globally (zero-clone)
-uv tool install veas
+# Install VEAS CLI globally from GitHub (until PyPI release is published)
+uv tool install git+https://github.com/h4xi0n/video-editor-agent-system.git
+# Or from PyPI (once published):
+# uv tool install veas
 # Or with pipx:
 # pipx install veas
 # Or include optional capability extras:
@@ -260,7 +262,7 @@ veas assemble "Create a tutorial cut: remove dead air, sync studio mic, apply fi
 ## 📖 Full CLI Reference
 
 <details>
-<summary><strong>Click to expand all 22 <code>veas</code> commands and 4 <code>veas-lite</code> commands</strong></summary>
+<summary><strong>Click to expand all 25 <code>veas</code> commands and 4 <code>veas-lite</code> commands</strong></summary>
 
 <br />
 
@@ -608,7 +610,7 @@ VEAS/
 
 ## 🧪 Running Tests
 
-VEAS includes a comprehensive **384-test suite** across 33 test modules covering all architectural layers:
+VEAS includes a comprehensive **400-test suite** across 35 test modules covering all architectural layers:
 
 ```powershell
 # Run full test suite with coverage
