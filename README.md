@@ -14,7 +14,7 @@
 
 *Decoupling **creative intent** (narrative pacing, tone, and editorial direction) from **mechanical execution** (FFmpeg filtergraphs, sample-clock drift sync, 3D LUT color transforms, audio ducking, and broadcast QC).*
 
-[Why VEAS?](#why-veas) • [How VEAS Works](#how-veas-works-3-ways-to-use-it) • [Quick Start](#quick-start) • [End-to-End Example](#end-to-end-example-raw-clips-to-mastered-916-reel) • [CLI Reference](#cli-reference) • [Optional Extras](#optional-extras) • [AI Agent Compatibility](#universal-ai-agent-compatibility)
+[Why VEAS?](#why-veas) • [How VEAS Works](#how-veas-works-3-ways-to-use-it) • [Quick Start](#quick-start) • [End-to-End Example](#end-to-end-example-raw-clips-to-mastered-916-reel) • [CLI Reference](#cli-reference) • [Optional Extras](#optional-extras) • [AI Agent Compatibility](#universal-ai-agent-compatibility) • [Author](#author)
 
 </div>
 
@@ -708,6 +708,13 @@ pytest tests/ -v --cov=veas --cov-report=term-missing
 ruff check .
 ruff format --check .
 ```
+
+---
+
+## Author
+
+**Arun Krishnan**
+- LinkedIn: [linkedin.com/in/arunkrishnan453](https://www.linkedin.com/in/arunkrishnan453/)
 
 ---
 
