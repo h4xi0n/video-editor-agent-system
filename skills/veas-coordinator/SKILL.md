@@ -57,3 +57,8 @@ Two new zero-token routing predicates are available:
 2. Check for `.veas/context/creative/{TASK_ID}.reference.json` → if present, set `creative_grade=True`.
 3. Evaluate boolean routing flags (new predicates checked first).
 4. Dispatch the appropriate specialist agent.
+
+
+## Look 01 Reel Flag (`look01_reel`)
+- `HandoffBrief.look01_reel` (default `False`, `extra="forbid"` preserved) propagates across `CoordinatorStateMachine.transition_next_tier()`.
+- See `veas look01-grade` and `veas look01-reel` for Look 01 `look01_slog3`, `beat_sync_reel`, and `social_reel_punchy` presets.

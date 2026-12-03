@@ -79,3 +79,13 @@ class HandoffBrief(BaseModel):
     photo_integration: bool = False
     overlay_enabled: bool = False
     production_master: bool = False
+
+    # VEAS-05 Creative Trend & Style Memory flags
+    learn_trends: bool = False
+    apply_trends: bool = False
+
+    # VEAS-06 Look 01 Reel preset flag
+    look01_reel: bool = False
+
+    # VEAS-07 Trending Audio Discovery
+    audio_query: Optional[str] = None

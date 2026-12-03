@@ -58,18 +58,19 @@ class OpenverseSfxClient:
         self,
         query: str,
         *,
+        category: Optional[str] = "sound_effect",
         page_size: int = 10,
         timeout_sec: float = 10.0,
     ) -> List[OpenverseSfxResult]:
-        """Search Openverse for CC0/PDM sound effects matching `query`."""
-        params = urllib.parse.urlencode(
-            {
-                "q": query,
-                "license": "cc0,pdm",
-                "category": "sound_effect",
-                "page_size": page_size,
-            }
-        )
+        """Search Openverse for CC0/PDM audio matching `query`."""
+        query_params: Dict[str, Any] = {
+            "q": query,
+            "license": "cc0,pdm",
+            "page_size": page_size,
+        }
+        if category is not None:
+            query_params["category"] = category
+        params = urllib.parse.urlencode(query_params)
         req = urllib.request.Request(
             f"{self.BASE_URL}?{params}",
             headers={"User-Agent": self.user_agent, "Accept": "application/json"},
@@ -82,9 +83,7 @@ class OpenverseSfxClient:
                 f"Openverse HTTP {exc.code} while searching '{query}': {exc.reason}"
             ) from exc
         except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
-            raise OpenverseSfxError(
-                f"Openverse request failed for '{query}': {exc}"
-            ) from exc
+            raise OpenverseSfxError(f"Openverse request failed for '{query}': {exc}") from exc
 
         results: List[OpenverseSfxResult] = []
         for item in payload.get("results", []):
@@ -108,11 +107,12 @@ class OpenverseSfxClient:
         self,
         query: str,
         *,
+        category: Optional[str] = "sound_effect",
         cache_dir: Optional[Path] = None,
         timeout_sec: float = 15.0,
     ) -> OpenverseSfxResult:
         """Search Openverse and download the first CC0/PDM match into `cache_dir`."""
-        matches = self.search(query, timeout_sec=timeout_sec)
+        matches = self.search(query, category=category, timeout_sec=timeout_sec)
         if not matches:
             raise OpenverseSfxError(f"No CC0/PDM sound effects found for '{query}'")
 
@@ -137,9 +137,7 @@ class OpenverseSfxClient:
                 f"Openverse HTTP {exc.code} downloading '{chosen.url}': {exc.reason}"
             ) from exc
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            raise OpenverseSfxError(
-                f"Failed downloading '{chosen.url}': {exc}"
-            ) from exc
+            raise OpenverseSfxError(f"Failed downloading '{chosen.url}': {exc}") from exc
 
         if not audio_bytes:
             raise OpenverseSfxError(f"Empty audio payload returned for '{chosen.url}'")

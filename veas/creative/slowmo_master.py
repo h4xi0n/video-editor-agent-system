@@ -7,7 +7,7 @@ import re
 import shutil
 import subprocess
 from pathlib import Path
-from typing import List, Literal, Optional, Tuple
+from typing import Any, Dict, List, Literal, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -97,6 +97,119 @@ class SlowMoMaster:
             return max(fps, 1.0), max(dur, 0.5), max(width, 1), max(height, 1)
         except Exception:
             return 30.0, 10.0, 1920, 1080
+
+    def probe_extended_metadata(self, video_path: Path) -> Dict[str, Any]:
+        """Probe extended stream metadata including color_range, color_transfer, rotation, and 30p-in-60p."""
+        ffprobe_bin = shutil.which("ffprobe") or "ffprobe"
+        cmd = [
+            ffprobe_bin,
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=r_frame_rate,avg_frame_rate,duration,width,height,color_range,color_transfer:stream_tags=rotate:stream_side_data=rotation",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "json",
+            str(video_path),
+        ]
+        defaults: Dict[str, Any] = {
+            "fps": 30.0,
+            "duration_sec": 10.0,
+            "width": 1920,
+            "height": 1080,
+            "color_range": None,
+            "color_transfer": None,
+            "rotation": 0,
+            "is_30p_in_60p": False,
+        }
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=15, check=False)
+            if proc.returncode != 0 or not proc.stdout.strip():
+                return defaults
+            payload = json.loads(proc.stdout)
+            streams = payload.get("streams", [])
+            fmt = payload.get("format", {})
+            if not streams:
+                return defaults
+            v0 = streams[0]
+            rate_str = v0.get("avg_frame_rate") or v0.get("r_frame_rate") or "30/1"
+            fps = max(_parse_frame_rate(str(rate_str)), 1.0)
+            dur = max(float(v0.get("duration") or fmt.get("duration") or 10.0), 0.5)
+            width = max(int(v0.get("width") or 1920), 1)
+            height = max(int(v0.get("height") or 1080), 1)
+            rotation = 0
+            tags = v0.get("tags") or {}
+            if "rotate" in tags:
+                rotation = int(float(tags["rotate"]))
+            else:
+                for sd in v0.get("side_data_list") or []:
+                    if "rotation" in sd:
+                        rotation = int(float(sd["rotation"]))
+                        break
+            is_30p_in_60p = self.detect_30p_in_60p(video_path, fps=fps) if fps >= 48.0 else False
+            return {
+                "fps": fps,
+                "duration_sec": dur,
+                "width": width,
+                "height": height,
+                "color_range": v0.get("color_range"),
+                "color_transfer": v0.get("color_transfer"),
+                "rotation": rotation,
+                "is_30p_in_60p": is_30p_in_60p,
+            }
+        except Exception:
+            return defaults
+
+    def detect_30p_in_60p(
+        self,
+        video_path: Path,
+        frame_diffs: Optional[Sequence[float]] = None,
+        fps: Optional[float] = None,
+    ) -> bool:
+        """Detect 30p content doubled into a 60p container (every frame appears twice)."""
+        eff_fps = fps
+        if eff_fps is None:
+            eff_fps, _, _, _ = self._probe_video_metadata(video_path)
+        if eff_fps < 48.0:
+            return False
+
+        if frame_diffs is not None:
+            diffs = [abs(float(d)) for d in frame_diffs]
+            if len(diffs) < 4:
+                return False
+            even_diffs = diffs[0::2]
+            odd_diffs = diffs[1::2]
+            dup_even = sum(1 for d in even_diffs if d <= 1e-3) / len(even_diffs)
+            dup_odd = sum(1 for d in odd_diffs if d <= 1e-3) / len(odd_diffs)
+            return max(dup_even, dup_odd) >= 0.75 and min(dup_even, dup_odd) <= 0.35
+
+        ffmpeg_bin = shutil.which("ffmpeg") or "ffmpeg"
+        cmd = [
+            ffmpeg_bin,
+            "-v",
+            "info",
+            "-i",
+            str(video_path),
+            "-vf",
+            "mpdecimate=hi=64*12:lo=64*5:frac=0.33,showinfo",
+            "-frames:v",
+            "60",
+            "-f",
+            "null",
+            "-",
+        ]
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=20, check=False)
+            text = (proc.stderr or "") + "\n" + (proc.stdout or "")
+            kept = len(re.findall(r"Parsed_showinfo.*\bn:\s*\d+", text))
+            if kept > 0 and kept <= 36:
+                return True
+        except Exception:
+            pass
+        return False
 
     def _extract_motion_windows(
         self, video_path: Path, duration_sec: float
@@ -196,7 +309,9 @@ class SlowMoMaster:
             # Static shot has low slow-mo payoff
             s_motion = 0.25
         else:
-            mag_score = 1.0 if 3.0 <= mean_mag <= 15.0 else max(0.3, 1.0 - abs(mean_mag - 9.0) / 20.0)
+            mag_score = (
+                1.0 if 3.0 <= mean_mag <= 15.0 else max(0.3, 1.0 - abs(mean_mag - 9.0) / 20.0)
+            )
             burst_score = min(1.0, max(0.3, (burst_ratio - 1.0) / 1.5))
             s_motion = float(np.clip(0.5 * mag_score + 0.5 * burst_score, 0.0, 1.0))
 
@@ -392,11 +507,15 @@ class SlowMoMaster:
         ramp_in_sec: float = 0.5,
         ramp_out_sec: float = 0.5,
         segment_prefix: str = "slowmo",
+        use_cubic_ramp: bool = False,
     ) -> List[VideoSegment]:
         """Convert a SlowMotionCandidate into frame-accurate EDL VideoSegments."""
-        ramps = self.build_speed_ramp(
-            candidate, ramp_in_sec=ramp_in_sec, ramp_out_sec=ramp_out_sec
-        )
+        if use_cubic_ramp:
+            ramps = self.build_cubic_speed_ramp(candidate)
+        else:
+            ramps = self.build_speed_ramp(
+                candidate, ramp_in_sec=ramp_in_sec, ramp_out_sec=ramp_out_sec
+            )
         interp: Literal["none", "minterpolate"] = (
             "minterpolate" if candidate.use_minterpolate else "none"
         )
@@ -421,6 +540,93 @@ class SlowMoMaster:
             )
             for idx, seg in enumerate(ramps)
         ]
+
+    @staticmethod
+    def cubic_ease_in_out(t: float) -> float:
+        """Standard cubic ease-in/ease-out curve on [0.0, 1.0]."""
+        tc = float(np.clip(t, 0.0, 1.0))
+        if tc < 0.5:
+            return 4.0 * tc * tc * tc
+        return 1.0 - ((-2.0 * tc + 2.0) ** 3) / 2.0
+
+    @classmethod
+    def compute_cubic_frame_map(
+        cls,
+        source_fps: float,
+        output_fps: float,
+        source_duration_sec: float,
+        min_speed: float = 0.25,
+        max_speed: float = 1.0,
+    ) -> List[float]:
+        """Remap output frame indices to monotonically increasing source frames using cubic easing."""
+        if source_fps <= 0 or output_fps <= 0 or source_duration_sec <= 0:
+            raise ValueError("source_fps, output_fps, and source_duration_sec must be positive")
+        total_src_frames = max(1.0, source_duration_sec * source_fps)
+        avg_speed = 0.5 * (min_speed + max_speed)
+        est_out_dur = source_duration_sec / max(avg_speed, 0.1)
+        n_out = max(2, int(round(est_out_dur * output_fps)))
+
+        frame_map: List[float] = []
+        src_cursor = 0.0
+        dt_out = 1.0 / output_fps
+        for k in range(n_out):
+            u = k / max(n_out - 1, 1)
+            # Bell-shaped slow-mo dip: starts at max_speed, eases to min_speed at u=0.5, eases back
+            dip = cls.cubic_ease_in_out(1.0 - abs(2.0 * u - 1.0))
+            speed = max_speed - (max_speed - min_speed) * dip
+            frame_map.append(round(min(src_cursor, total_src_frames - 1.0), 4))
+            src_cursor += dt_out * speed * source_fps
+        return frame_map
+
+    def build_cubic_speed_ramp(
+        self,
+        candidate: SlowMotionCandidate,
+        num_steps: int = 5,
+        min_speed: Optional[float] = None,
+        max_speed: float = 1.0,
+    ) -> List[SpeedRampSegment]:
+        """Decompose a SlowMotionCandidate into cubic-eased SpeedRampSegments (down to 0.25-0.3x)."""
+        steps = max(3, num_steps)
+        s_min = float(
+            np.clip(min_speed if min_speed is not None else candidate.recommended_speed, 0.25, 1.0)
+        )
+        s_max = float(np.clip(max_speed, s_min, 4.0))
+        dur = candidate.end_sec - candidate.start_sec
+        step_dur = dur / steps
+
+        segments: List[SpeedRampSegment] = []
+        for idx in range(steps):
+            t0 = round(candidate.start_sec + idx * step_dur, 4)
+            t1 = round(
+                candidate.end_sec
+                if idx == steps - 1
+                else candidate.start_sec + (idx + 1) * step_dur,
+                4,
+            )
+            if t1 <= t0:
+                continue
+            u_mid = (idx + 0.5) / steps
+            dip = self.cubic_ease_in_out(1.0 - abs(2.0 * u_mid - 1.0))
+            speed = round(float(np.clip(s_max - (s_max - s_min) * dip, 0.25, 4.0)), 3)
+            phase: Literal["ramp_in", "slowmo_hold", "ramp_out", "constant"]
+            if idx == 0:
+                phase = "ramp_in"
+            elif idx == steps - 1:
+                phase = "ramp_out"
+            else:
+                phase = "slowmo_hold"
+            segments.append(
+                SpeedRampSegment(
+                    phase=phase,
+                    source_path=candidate.source_path,
+                    start_sec=t0,
+                    end_sec=t1,
+                    speed_factor=speed,
+                    use_minterpolate=candidate.use_minterpolate or speed < 0.5,
+                    audio_mode=candidate.audio_mode,
+                )
+            )
+        return segments
 
     @staticmethod
     def build_preview_filtergraph(candidate: SlowMotionCandidate) -> str:

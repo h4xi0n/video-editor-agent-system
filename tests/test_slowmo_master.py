@@ -98,7 +98,12 @@ def test_analyze_clip_native_hfr_vs_minterpolate(monkeypatch, tmp_path):
             proc.stdout = json.dumps(
                 {
                     "streams": [
-                        {"avg_frame_rate": "120/1", "duration": "8.0", "width": 1920, "height": 1080}
+                        {
+                            "avg_frame_rate": "120/1",
+                            "duration": "8.0",
+                            "width": 1920,
+                            "height": 1080,
+                        }
                     ],
                     "format": {"duration": "8.0"},
                 }
@@ -167,3 +172,69 @@ def test_analyze_directory_empty_raises(tmp_path):
     master = SlowMoMaster()
     with pytest.raises(ValueError, match="No video files found"):
         master.analyze_directory(tmp_path)
+
+
+def test_veas06_30p_in_60p_metadata_and_cubic_ramp(tmp_path) -> None:
+    """VEAS-06 #7: Extended metadata probing, 30p-in-60p detection, and cubic speed ramp."""
+    import json
+    from unittest.mock import MagicMock, patch
+
+    from veas.creative.slowmo_master import SlowMoMaster
+    from veas.models.creative import SlowMotionCandidate
+
+    sm = SlowMoMaster(target_fps=30.0)
+    clip = tmp_path / "clip60.mp4"
+    clip.write_bytes(b"fake")
+
+    fake_probe = {
+        "streams": [
+            {
+                "r_frame_rate": "60/1",
+                "avg_frame_rate": "60/1",
+                "duration": "5.0",
+                "width": 1080,
+                "height": 1920,
+                "color_range": "pc",
+                "color_transfer": "bt709",
+                "tags": {"rotate": "90"},
+            }
+        ],
+        "format": {"duration": "5.0"},
+    }
+    mock_proc = MagicMock(returncode=0, stdout=json.dumps(fake_probe))
+    with (
+        patch("veas.creative.slowmo_master.subprocess.run", return_value=mock_proc),
+        patch.object(sm, "detect_30p_in_60p", return_value=True),
+    ):
+        meta = sm.probe_extended_metadata(clip)
+        assert meta["color_range"] == "pc"
+        assert meta["rotation"] == 90
+        assert meta["is_30p_in_60p"] is True
+
+    # Alternating zero diffs -> 30p-in-60p
+    assert sm.detect_30p_in_60p(clip, frame_diffs=[0.0, 5.2, 0.0, 4.8, 0.0, 6.1], fps=60.0) is True
+    assert sm.detect_30p_in_60p(clip, frame_diffs=[4.1, 5.2, 4.5, 4.8, 5.0, 6.1], fps=60.0) is False
+
+    frame_map = SlowMoMaster.compute_cubic_frame_map(
+        source_fps=60.0, output_fps=30.0, source_duration_sec=2.0, min_speed=0.25, max_speed=1.0
+    )
+    assert len(frame_map) > 10
+    assert all(frame_map[i] <= frame_map[i + 1] for i in range(len(frame_map) - 1))
+
+    cand = SlowMotionCandidate(
+        source_path=str(clip),
+        start_sec=0.0,
+        end_sec=4.0,
+        source_fps=60.0,
+        target_fps=30.0,
+        recommended_speed=0.25,
+        slowmo_score=0.9,
+        fps_headroom_score=0.8,
+        motion_burst_score=0.9,
+        stability_score=0.9,
+        use_minterpolate=True,
+        rationale="test",
+    )
+    edl_segs = sm.to_edl_segments(cand, use_cubic_ramp=True)
+    assert len(edl_segs) == 5
+    assert any(s.speed_factor <= 0.3 for s in edl_segs)

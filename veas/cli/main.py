@@ -145,12 +145,67 @@ def probe(file_path: str):
 @cli.command()
 @click.argument("prompt")
 @click.option("--task-id", "-t", default="VEAS-01", help="Task ID identifier")
-def assemble(prompt: str, task_id: str):
+@click.option("--apply-trends", is_flag=True, default=False, help="Apply learned creative trends")
+@click.option(
+    "--trend-weight",
+    type=float,
+    default=0.30,
+    show_default=True,
+    help="Blend weight [0.0-1.0] for learned trend profile",
+)
+@click.option("--learn-trends", is_flag=True, default=False, help="Record completed edit trends")
+@click.option(
+    "--global",
+    "use_global",
+    is_flag=True,
+    default=False,
+    help="Fall back to user-global ~/.veas/creative/ memory if project-local is absent",
+)
+@click.option(
+    "--audio-query",
+    default=None,
+    help="Optional trending audio search query or URL to persist on HandoffBrief.",
+)
+def assemble(
+    prompt: str,
+    task_id: str,
+    apply_trends: bool,
+    trend_weight: float,
+    learn_trends: bool,
+    use_global: bool,
+    audio_query: str | None,
+):
     """Assemble complete video project using multi-agent 6-tier pipeline."""
     click.echo(f"Starting VEAS 6-tier assembly pipeline for task '{task_id}'...")
     click.echo(f"Creative Prompt: {prompt}")
 
     machine = CoordinatorStateMachine(task_id=task_id, workspace_root=Path("."))
+    machine.handoff = machine.handoff.model_copy(
+        update={
+            "learn_trends": learn_trends,
+            "apply_trends": apply_trends,
+            "audio_query": audio_query,
+        }
+    )
+
+    if apply_trends:
+        from veas.creative.trend_learner import TrendLearner
+
+        local_learner = TrendLearner()
+        profile = local_learner.load_profile()
+        source_scope = "project-local"
+        if profile is None and use_global:
+            profile = TrendLearner(TrendLearner.global_store_dir()).load_profile()
+            source_scope = "global"
+
+        if profile is not None:
+            click.echo(
+                f"Applying {source_scope} trend profile "
+                f"(weight={trend_weight:.2f}, mood={profile.recommended_color_grade.mood})"
+            )
+        else:
+            click.echo("No learned trend profile found; continuing with baseline style.")
+
     machine.save()
     click.echo(f"Initialized coordinator handoff state at {machine.handoff_path}")
 
@@ -203,11 +258,32 @@ def status():
     show_default=True,
     help="Task ID used to scope output files.",
 )
+@click.option(
+    "--learn/--no-learn",
+    default=True,
+    show_default=True,
+    help="Record reference style observation into .veas/creative/ trend memory.",
+)
+@click.option(
+    "--tags",
+    default="",
+    help="Comma-separated style tags to attach to the recorded observation.",
+)
+@click.option(
+    "--global",
+    "use_global",
+    is_flag=True,
+    default=False,
+    help="Also mirror sanitized observation (basename only) to ~/.veas/creative/.",
+)
 def analyze_reference(
     video_path: str,
     output: str,
     style_profile: bool,
     task_id: str,
+    learn: bool,
+    tags: str,
+    use_global: bool,
 ) -> None:
     """Analyze a reference video and emit a ReferenceAnalysis creative fingerprint."""
     from veas.creative.pacing_engine import PacingEngine
@@ -242,6 +318,7 @@ def analyze_reference(
         )
     click.echo(f"  Written: {ref_path}")
 
+    profile = None
     if style_profile:
         engine = PacingEngine()
         transfer = StyleTransfer()
@@ -269,6 +346,39 @@ def analyze_reference(
             )
         click.echo(f"  Style profile written: {style_path}")
         click.echo(f"  Colour mood: {color_grade.mood} | Subtitle: {subtitle_style.animation}")
+
+    if learn:
+        from veas.creative.trend_learner import TrendLearner
+
+        tag_list = [t.strip() for t in tags.split(",") if t.strip()]
+        try:
+            from veas.creative.audio_discovery import AudioDiscoveryError, AudioDiscoveryService
+
+            candidate = AudioDiscoveryService().identify_reference_audio(target)
+            tag_list.append(f"audio:{candidate.title}")
+        except (ImportError, AudioDiscoveryError):
+            pass
+
+        learner = TrendLearner()
+        learner.record_reference(analysis, style=profile, tags=tag_list, task_id=task_id)
+        trend_profile = learner.rebuild_profile()
+        count = trend_profile.positive_observations if trend_profile else 0
+        click.echo(
+            f"  Recorded style observation to {learner.observations_path} (total positive={count})"
+        )
+        skill_dirs = _resolve_local_skill_dirs()
+        if skill_dirs:
+            sidecar_res = learner.export_skill_trends_markdown(skill_dirs)
+            if sidecar_res.updated:
+                click.echo(
+                    f"  Updated trend skill sidecars ({len(sidecar_res.written_paths)} files)"
+                )
+
+        if use_global:
+            global_learner = TrendLearner(TrendLearner.global_store_dir())
+            global_learner.record_reference(analysis, style=profile, tags=tag_list, task_id=task_id)
+            global_learner.rebuild_profile()
+            click.echo(f"  Mirrored sanitized observation to {global_learner.observations_path}")
 
 
 @cli.command("detect-slowmo")
@@ -353,8 +463,18 @@ def detect_slowmo(
     help="Video clip file or directory path (can be specified multiple times).",
 )
 @click.option(
-    "--music", "-m", required=True, type=click.Path(exists=True), help="Path to music track."
+    "--music",
+    "-m",
+    required=False,
+    default=None,
+    type=click.Path(exists=True),
+    help="Path to music track.",
 )
+@click.option("--audio-query", default=None, help="Trending audio search query or URL.")
+@click.option(
+    "--cc0-only", is_flag=True, default=False, help="Restrict audio discovery to Openverse CC0/PDM."
+)
+@click.option("--cookies-from-browser", default=None, help="Browser for yt-dlp cookies.")
 @click.option("--theme", default="cinematic", show_default=True, help="Narrative theme.")
 @click.option(
     "--target-duration", type=float, default=None, help="Optional target duration in seconds."
@@ -378,7 +498,10 @@ def detect_slowmo(
 @click.option("--task-id", "-t", default="VEAS-02", show_default=True)
 def build_storyline(
     clips: tuple[str, ...],
-    music: str,
+    music: str | None,
+    audio_query: str | None,
+    cc0_only: bool,
+    cookies_from_browser: str | None,
     theme: str,
     target_duration: float | None,
     as_json: bool,
@@ -389,10 +512,19 @@ def build_storyline(
     """Build a 5-act narrative storyline synchronized to music drops and clip profiles."""
     from veas.creative.storyline_engine import StorylineEngine
 
+    if music is None:
+        if not audio_query:
+            raise click.UsageError("Provide either --music or --audio-query.")
+        music_path = _resolve_audio_query(
+            audio_query, cc0_only=cc0_only, cookies_from_browser=cookies_from_browser
+        )
+    else:
+        music_path = Path(music)
+
     engine = StorylineEngine()
     plan = engine.build_storyline(
         video_paths=[Path(c) for c in clips],
-        music_path=Path(music),
+        music_path=music_path,
         theme=theme,
         task_id=task_id,
         target_duration_sec=target_duration,
@@ -1105,6 +1237,22 @@ def plan_photos(
 )
 @click.option("--start", type=float, default=0.0, show_default=True)
 @click.option("--end", type=float, default=None)
+@click.option("--font-family", type=str, default=None, help="Font family for lower-third text.")
+@click.option(
+    "--font-path", type=click.Path(), default=None, help="Explicit font file path (.ttf/.otf)."
+)
+@click.option(
+    "--text-style",
+    type=click.Path(),
+    default=None,
+    help="Path to a TextStyleProfile JSON file.",
+)
+@click.option(
+    "--render-png",
+    is_flag=True,
+    default=False,
+    help="Render lower-third text to an RGBA PNG overlay.",
+)
 @click.option(
     "--json", "as_json", is_flag=True, default=False, help="Emit raw OverlayPlan JSON to stdout."
 )
@@ -1127,13 +1275,23 @@ def plan_overlays(
     blend_mode: str,
     start: float,
     end: float | None,
+    font_family: str | None,
+    font_path: str | None,
+    text_style: str | None,
+    render_png: bool,
     as_json: bool,
     output: str | None,
     task_id: str,
 ) -> None:
     """Plan opt-in PiP, watermark, timed lower-third, and blend-mode overlays."""
     from veas.creative.overlay_engine import OverlayEngine
-    from veas.models.creative import OverlayDirective
+    from veas.models.creative import OverlayDirective, TextStyleProfile
+
+    parsed_style: TextStyleProfile | None = None
+    if text_style:
+        parsed_style = TextStyleProfile.model_validate_json(
+            Path(text_style).read_text(encoding="utf-8")
+        )
 
     directives: list[OverlayDirective] = []
     for idx, p in enumerate(blend_fx):
@@ -1168,6 +1326,10 @@ def plan_overlays(
                 position="bottom_left",
                 start_sec=start,
                 end_sec=end,
+                font_family=font_family,
+                font_path=font_path,
+                style_profile=parsed_style,
+                render_as_png=render_png,
             )
         )
     for idx, p in enumerate(watermarks):
@@ -1200,6 +1362,8 @@ def plan_overlays(
         f"OverlayPlan [{plan.task_id}] enabled={plan.enabled} directives={len(plan.directives)}"
     )
     for idx, d in enumerate(plan.directives):
+        if d.license_warning:
+            click.echo(f"WARNING: {d.license_warning}", err=True)
         filt = engine.build_overlay_filter(
             d,
             base_label="vbase",
@@ -1215,7 +1379,8 @@ def plan_overlays(
     "--preset",
     "preset",
     type=click.Choice(
-        ["social_1080p", "web_4k", "cinema_master", "prores_hq"], case_sensitive=False
+        ["social_1080p", "social_reel_punchy", "web_4k", "cinema_master", "prores_hq"],
+        case_sensitive=False,
     ),
     default="social_1080p",
     show_default=True,
@@ -1299,6 +1464,628 @@ def master_plan(
     click.echo(f"  args: {' '.join(plan.ffmpeg_encode_args)}")
     for chk in plan.audit_checks:
         click.echo(f"  [{chk.status}] {chk.check_name}: {chk.detail}")
+
+
+@cli.group()
+def trends() -> None:
+    """Inspect, rebuild, and reset Creative Trend & Style Memory."""
+    pass
+
+
+@trends.command("show")
+@click.option(
+    "--json", "as_json", is_flag=True, default=False, help="Emit CreativeTrendProfile JSON."
+)
+@click.option(
+    "--global", "use_global", is_flag=True, default=False, help="Use ~/.veas/creative/ store."
+)
+def trends_show(as_json: bool, use_global: bool) -> None:
+    """Display the current CreativeTrendProfile summary."""
+    from veas.creative.trend_learner import TrendLearner
+
+    store = TrendLearner.global_store_dir() if use_global else None
+    learner = TrendLearner(store)
+    profile = learner.load_profile()
+
+    if profile is None:
+        if as_json:
+            click.echo("{}")
+        else:
+            click.echo(f"No creative trend memory found in {learner.store_dir}.")
+        return
+
+    if as_json:
+        click.echo(profile.model_dump_json(indent=2))
+        return
+
+    click.echo(
+        f"Creative Trend Profile ({learner.store_dir}): "
+        f"{profile.positive_observations}/{profile.total_observations} positive observations"
+    )
+    click.echo(
+        f"  Centroid: mood={profile.global_centroid.mood} | "
+        f"rhythm={profile.global_centroid.cut_rhythm_class} | "
+        f"shot={profile.global_centroid.avg_shot_duration_sec:.2f}s | "
+        f"bpm={profile.global_centroid.bpm:.1f}"
+    )
+    click.echo(
+        f"  Recommended: color={profile.recommended_color_grade.mood} | "
+        f"subtitle={profile.recommended_subtitle_style.animation}"
+    )
+    if profile.trend_delta is not None:
+        click.echo(f"  Trend Delta: {profile.trend_delta.summary}")
+    if profile.archetypes:
+        click.echo(f"  Archetypes ({len(profile.archetypes)}):")
+        for arch in profile.archetypes:
+            click.echo(
+                f"    - {arch.archetype_id}: {arch.label} "
+                f"(n={arch.sample_count}, conf={arch.confidence:.2f})"
+            )
+    if profile.tag_centroids:
+        click.echo(f"  Tags: {', '.join(sorted(profile.tag_centroids.keys()))}")
+
+
+@trends.command("rebuild")
+@click.option(
+    "--alpha", type=float, default=0.25, show_default=True, help="EMA decay alpha (0, 1]."
+)
+@click.option(
+    "--global", "use_global", is_flag=True, default=False, help="Use ~/.veas/creative/ store."
+)
+def trends_rebuild(alpha: float, use_global: bool) -> None:
+    """Rebuild style_memory.json from observations.jsonl."""
+    from veas.creative.trend_learner import TrendLearner
+
+    store = TrendLearner.global_store_dir() if use_global else None
+    learner = TrendLearner(store)
+    profile = learner.rebuild_profile(ema_alpha=alpha)
+    if profile is None:
+        click.echo(f"No positive observations found in {learner.store_dir}.")
+        return
+    click.echo(
+        f"Rebuilt trend profile in {learner.store_dir}: "
+        f"{profile.positive_observations} positive observations, "
+        f"{len(profile.archetypes)} archetypes."
+    )
+    if not use_global:
+        skill_dirs = _resolve_local_skill_dirs()
+        if skill_dirs:
+            sidecar_res = learner.export_skill_trends_markdown(skill_dirs)
+            if sidecar_res.updated:
+                click.echo(
+                    f"Updated trend skill sidecars ({len(sidecar_res.written_paths)} files)."
+                )
+
+
+@trends.command("reset")
+@click.option(
+    "--hard", is_flag=True, default=False, help="Delete files permanently instead of archiving."
+)
+@click.option(
+    "--global", "use_global", is_flag=True, default=False, help="Use ~/.veas/creative/ store."
+)
+def trends_reset(hard: bool, use_global: bool) -> None:
+    """Archive (default) or delete (--hard) creative trend memory."""
+    from veas.creative.trend_learner import TrendLearner
+
+    store = TrendLearner.global_store_dir() if use_global else None
+    learner = TrendLearner(store)
+    learner.reset(archive=not hard)
+    action = "Deleted" if hard else "Archived"
+    click.echo(f"{action} creative trend memory in {learner.store_dir}.")
+
+
+@cli.group()
+def fonts() -> None:
+    """Manage OSS and personal-use multilingual fonts (Malayalam, Hindi, Latin)."""
+
+
+@fonts.command("list")
+@click.option(
+    "--script",
+    type=click.Choice(["ml", "hi", "en", "multi"], case_sensitive=False),
+    default=None,
+    help="Filter fonts by script code.",
+)
+@click.option("--fonts-dir", type=click.Path(), default=None, help="Custom .veas/fonts root.")
+@click.option("--json", "as_json", is_flag=True, default=False, help="Emit JSON output.")
+def fonts_list(script: str | None, fonts_dir: str | None, as_json: bool) -> None:
+    """List curated OSS and indexed personal-use fonts."""
+    from veas.creative.font_manager import FontManager
+
+    fm = FontManager(fonts_root=Path(fonts_dir) if fonts_dir else None)
+    entries = fm.list_fonts(script=script.lower() if script else None)  # type: ignore[arg-type]
+    if as_json:
+        click.echo(json.dumps([e.model_dump(mode="json") for e in entries], indent=2))
+        return
+    for e in entries:
+        cached_flag = "cached" if e.local_path and e.local_path.exists() else "remote"
+        click.echo(
+            f"{e.family} | scripts={','.join(e.scripts)} | {e.license} ({e.license_tier.value}) | {cached_flag}"
+        )
+
+
+@fonts.command("fetch")
+@click.argument("family", type=str)
+@click.option("--fonts-dir", type=click.Path(), default=None, help="Custom .veas/fonts root.")
+@click.option("--json", "as_json", is_flag=True, default=False, help="Emit JSON output.")
+def fonts_fetch(family: str, fonts_dir: str | None, as_json: bool) -> None:
+    """Download an OSS font family from the curated catalog into .veas/fonts/oss/."""
+    from veas.creative.font_manager import FontError, FontManager
+
+    fm = FontManager(fonts_root=Path(fonts_dir) if fonts_dir else None)
+    try:
+        entry = fm.fetch_font(family)
+    except FontError as exc:
+        raise click.ClickException(str(exc)) from exc
+    if as_json:
+        click.echo(entry.model_dump_json(indent=2))
+        return
+    click.echo(f"Fetched '{entry.family}' ({entry.license}) -> {entry.local_path}")
+
+
+@fonts.command("scan-personal")
+@click.option("--fonts-dir", type=click.Path(), default=None, help="Custom .veas/fonts root.")
+@click.option("--json", "as_json", is_flag=True, default=False, help="Emit JSON output.")
+def fonts_scan_personal(fonts_dir: str | None, as_json: bool) -> None:
+    """Scan .veas/fonts/personal/ and tag discovered fonts as PERSONAL_USE_ONLY."""
+    from veas.creative.font_manager import FontManager
+
+    fm = FontManager(fonts_root=Path(fonts_dir) if fonts_dir else None)
+    entries = fm.scan_personal_fonts()
+    if as_json:
+        click.echo(json.dumps([e.model_dump(mode="json") for e in entries], indent=2))
+        return
+    if not entries:
+        click.echo(f"No personal-use fonts found in {fm.personal_dir}")
+        return
+    for e in entries:
+        click.echo(f"[PERSONAL_USE_ONLY] {e.filename} -> {e.local_path}")
+
+
+@cli.group()
+def luts() -> None:
+    """Manage OSS, personal-use, and synthesized 3D LUTs (.cube/.3dl)."""
+
+
+@luts.command("list")
+@click.option(
+    "--category",
+    type=click.Choice(
+        ["film_stock", "filmic_tone", "log_to_rec709", "mood", "personal"],
+        case_sensitive=False,
+    ),
+    default=None,
+    help="Filter LUTs by category.",
+)
+@click.option("--luts-dir", type=click.Path(), default=None, help="Custom .veas/luts root.")
+@click.option("--json", "as_json", is_flag=True, default=False, help="Emit JSON output.")
+def luts_list(category: str | None, luts_dir: str | None, as_json: bool) -> None:
+    """List curated OSS and indexed personal-use 3D LUTs."""
+    from veas.creative.lut_manager import LutManager
+
+    lm = LutManager(luts_root=Path(luts_dir) if luts_dir else None)
+    entries = lm.list_luts(category=category.lower() if category else None)  # type: ignore[arg-type]
+    if as_json:
+        click.echo(json.dumps([e.model_dump(mode="json") for e in entries], indent=2))
+        return
+    for e in entries:
+        cached_flag = "cached" if e.local_path and e.local_path.exists() else "remote"
+        click.echo(
+            f"{e.name} | category={e.category} | {e.license} ({e.license_tier.value}) | {cached_flag}"
+        )
+
+
+@luts.command("fetch")
+@click.argument("name", type=str)
+@click.option("--luts-dir", type=click.Path(), default=None, help="Custom .veas/luts root.")
+@click.option("--json", "as_json", is_flag=True, default=False, help="Emit JSON output.")
+def luts_fetch(name: str, luts_dir: str | None, as_json: bool) -> None:
+    """Download an OSS LUT from the curated catalog into .veas/luts/oss/."""
+    from veas.creative.lut_manager import LutError, LutManager
+
+    lm = LutManager(luts_root=Path(luts_dir) if luts_dir else None)
+    try:
+        entry = lm.fetch_lut(name)
+    except LutError as exc:
+        raise click.ClickException(str(exc)) from exc
+    if as_json:
+        click.echo(entry.model_dump_json(indent=2))
+        return
+    click.echo(f"Fetched '{entry.name}' ({entry.license}) -> {entry.local_path}")
+
+
+@luts.command("generate-moods")
+@click.option("--luts-dir", type=click.Path(), default=None, help="Custom .veas/luts root.")
+@click.option("--overwrite", is_flag=True, default=False, help="Overwrite existing .cube files.")
+@click.option("--json", "as_json", is_flag=True, default=False, help="Emit JSON output.")
+def luts_generate_moods(luts_dir: str | None, overwrite: bool, as_json: bool) -> None:
+    """Synthesize offline 33^3 .cube LUTs for all StyleTransfer.MOOD_PROFILES."""
+    from veas.creative.lut_manager import LutManager
+    from veas.creative.style_transfer import StyleTransfer
+
+    lm = LutManager(luts_root=Path(luts_dir) if luts_dir else None)
+    generated = lm.generate_all_mood_cubes(StyleTransfer.MOOD_PROFILES, overwrite=overwrite)
+    if as_json:
+        click.echo(json.dumps({k: str(v) for k, v in generated.items()}, indent=2))
+        return
+    for mood, path in generated.items():
+        click.echo(f"{mood} -> {path}")
+
+
+@luts.command("scan-personal")
+@click.option("--luts-dir", type=click.Path(), default=None, help="Custom .veas/luts root.")
+@click.option("--json", "as_json", is_flag=True, default=False, help="Emit JSON output.")
+def luts_scan_personal(luts_dir: str | None, as_json: bool) -> None:
+    """Scan .veas/luts/personal/ and tag discovered LUTs as PERSONAL_USE_ONLY."""
+    from veas.creative.lut_manager import LutManager
+
+    lm = LutManager(luts_root=Path(luts_dir) if luts_dir else None)
+    entries = lm.scan_personal_luts()
+    if as_json:
+        click.echo(json.dumps([e.model_dump(mode="json") for e in entries], indent=2))
+        return
+    if not entries:
+        click.echo(f"No personal-use LUTs found in {lm.personal_dir}")
+        return
+    for e in entries:
+        click.echo(f"[PERSONAL_USE_ONLY] {e.filename} -> {e.local_path}")
+
+
+@cli.command("analyze-text-style")
+@click.argument("reference_path", type=click.Path(exists=True))
+@click.option(
+    "--timestamp", type=float, default=0.0, show_default=True, help="Frame timestamp (sec)."
+)
+@click.option("--bbox", type=str, default=None, help="Optional ROI 'x,y,w,h' in pixels.")
+@click.option(
+    "--cutout-out",
+    type=click.Path(),
+    default=None,
+    help="Optional path to save transparent RGBA PNG text cutout.",
+)
+@click.option("--json", "as_json", is_flag=True, default=False, help="Emit TextStyleProfile JSON.")
+@click.option(
+    "--output", "-o", type=click.Path(), default=None, help="Write TextStyleProfile JSON."
+)
+def analyze_text_style(
+    reference_path: str,
+    timestamp: float,
+    bbox: str | None,
+    cutout_out: str | None,
+    as_json: bool,
+    output: str | None,
+) -> None:
+    """Extract a TextStyleProfile (and optional RGBA cutout) from a reference image/video."""
+    from veas.creative.reference_analyzer import ReferenceAnalyzer
+
+    parsed_bbox: tuple[int, int, int, int] | None = None
+    if bbox:
+        parts = [int(p.strip()) for p in bbox.split(",")]
+        if len(parts) != 4:
+            raise click.ClickException("--bbox must be 'x,y,w,h'")
+        parsed_bbox = (parts[0], parts[1], parts[2], parts[3])
+
+    analyzer = ReferenceAnalyzer()
+    profile = analyzer.extract_text_style(reference_path, timestamp_sec=timestamp, bbox=parsed_bbox)
+
+    if cutout_out:
+        analyzer.extract_text_cutout(
+            reference_path, cutout_out, timestamp_sec=timestamp, bbox=parsed_bbox
+        )
+
+    if output:
+        out_p = Path(output)
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        out_p.write_text(profile.model_dump_json(indent=2), encoding="utf-8")
+
+    if as_json:
+        click.echo(profile.model_dump_json(indent=2))
+        return
+
+    click.echo(
+        f"TextStyleProfile: fill={profile.fill_hex} pill={profile.pill_hex} "
+        f"stroke={profile.stroke_hex}({profile.stroke_width_px}px) size={profile.font_size_px}px"
+    )
+    if cutout_out:
+        click.echo(f"Saved RGBA cutout -> {cutout_out}")
+
+
+def resolve_next_edit_version(
+    output_dir: Path, project_name: str = "look01_reel"
+) -> tuple[int, Path, Path]:
+    """Return (next_version, <project>_edit_vN.mp4, edit.json) without overwriting prior versions."""
+    import re
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    pattern = re.compile(rf"^{re.escape(project_name)}_edit_v(\d+)\.mp4$")
+    max_v = 0
+    for item in output_dir.iterdir():
+        m = pattern.match(item.name)
+        if m:
+            max_v = max(max_v, int(m.group(1)))
+    next_v = max_v + 1
+    return (
+        next_v,
+        output_dir / f"{project_name}_edit_v{next_v}.mp4",
+        output_dir / "edit.json",
+    )
+
+
+@cli.command("look01-grade")
+@click.argument("clip_path", type=click.Path(exists=True))
+@click.option(
+    "--lut-variant",
+    type=click.Choice(["65", "33"]),
+    default="65",
+    show_default=True,
+    help="Bundled Look 01 S-Log3 .cube LUT resolution (65-pt or 33-pt).",
+)
+@click.option(
+    "--source-profile",
+    default="slog3",
+    show_default=True,
+    help="Expected camera log profile (warns if non-S-Log3).",
+)
+@click.option("--comparison-still", type=click.Path(), default=None)
+@click.option("--json", "as_json", is_flag=True, default=False)
+def look01_grade(
+    clip_path: str,
+    lut_variant: str,
+    source_profile: str,
+    comparison_still: str | None,
+    as_json: bool,
+) -> None:
+    """Compile a Look 01 16-bit tetrahedral S-Log3 grading filtergraph for a clip."""
+    import json
+
+    from veas.engine.filtergraph import (
+        build_comparison_still_command,
+        build_look01_color_grade_spec,
+        check_slog3_profile,
+        compile_timeline_filtergraph,
+    )
+    from veas.models.edl import TimelineEDL, VideoSegment
+
+    src = Path(clip_path)
+    warning = check_slog3_profile(source_log_profile=source_profile)
+    cg = build_look01_color_grade_spec(
+        lut_variant=lut_variant,  # type: ignore[arg-type]
+        source_log_profile=source_profile,
+    )
+    edl = TimelineEDL(
+        task_id="LOOK01-GRADE",
+        segments=[
+            VideoSegment(
+                segment_id="seg_0",
+                source_path=src,
+                in_point_sec=0.0,
+                out_point_sec=5.0,
+            )
+        ],
+        color_grade=cg,
+    )
+    cmd, _ = compile_timeline_filtergraph(edl, src.parent / ".veas" / "scratch")
+    cmp_cmd = (
+        build_comparison_still_command(
+            src,
+            src.with_name(f"{src.stem}_cinematic_01_teal-orange.mp4"),
+            Path(comparison_still),
+        )
+        if comparison_still
+        else None
+    )
+    if as_json:
+        click.echo(
+            json.dumps(
+                {"cmd": cmd, "warning": warning, "comparison_cmd": cmp_cmd},
+                indent=2,
+            )
+        )
+        return
+    if warning:
+        click.echo(f"WARNING: {warning}", err=True)
+    click.echo(f"Look 01 ({lut_variant}-pt) command compiled ({len(cmd)} args).")
+
+
+@cli.command("look01-reel")
+@click.argument("clips", nargs=-1, required=True, type=click.Path(exists=True))
+@click.option("--music", type=click.Path(exists=True), default=None)
+@click.option("--audio-query", default=None, help="Trending audio search query or URL.")
+@click.option(
+    "--cc0-only", is_flag=True, default=False, help="Restrict audio discovery to Openverse CC0/PDM."
+)
+@click.option("--cookies-from-browser", default=None, help="Browser for yt-dlp cookies.")
+@click.option("--project", "project_name", default="look01_reel", show_default=True)
+@click.option(
+    "--preset",
+    type=click.Choice(["look01_slog3", "none"], case_sensitive=False),
+    default="look01_slog3",
+    show_default=True,
+)
+@click.option(
+    "--editorial",
+    type=click.Choice(["beat_sync_reel", "default"], case_sensitive=False),
+    default="beat_sync_reel",
+    show_default=True,
+)
+@click.option(
+    "--profile",
+    type=click.Choice(["social_reel_punchy", "social_1080p"], case_sensitive=False),
+    default="social_reel_punchy",
+    show_default=True,
+)
+@click.option("--output-dir", type=click.Path(), default="dist", show_default=True)
+@click.option("--json", "as_json", is_flag=True, default=False)
+def look01_reel(
+    clips: tuple[str, ...],
+    music: str | None,
+    audio_query: str | None,
+    cc0_only: bool,
+    cookies_from_browser: str | None,
+    project_name: str,
+    preset: str,
+    editorial: str,
+    profile: str,
+    output_dir: str,
+    as_json: bool,
+) -> None:
+    """Plan and persist a versioned Look 01 beat-sync 9:16 reel (edit.json + _edit_vN.mp4)."""
+    from veas.creative.production_master import ProductionMaster
+    from veas.creative.transition_decider import TransitionDecider
+    from veas.models.creative import Look01EditPlan, Look01SegmentSpec
+
+    if music is None and audio_query:
+        resolved = _resolve_audio_query(
+            audio_query, cc0_only=cc0_only, cookies_from_browser=cookies_from_browser
+        )
+        music = str(resolved)
+
+    out_dir = Path(output_dir)
+    version, video_out, edit_json_path = resolve_next_edit_version(out_dir, project_name)
+    segments = [
+        Look01SegmentSpec(
+            segment_id=f"seg_{idx}",
+            source_clip=str(c),
+            in_point_sec=0.0,
+            out_point_sec=3.0,
+            speed_curve=0.5 if idx == 0 else 1.0,
+            transition="dissolve" if idx < len(clips) - 1 else None,
+        )
+        for idx, c in enumerate(clips)
+    ]
+    plan = Look01EditPlan(
+        project_name=project_name,
+        version=version,
+        editorial_profile=editorial.lower(),  # type: ignore[arg-type]
+        music_path=music,
+        segments=segments,
+        notes=f"preset={preset}, profile={profile}",
+    )
+    violations = TransitionDecider.validate_look01_edit_plan(plan)
+    if violations:
+        raise click.ClickException("; ".join(violations))
+
+    master_plan = ProductionMaster().build_master_plan(profile.lower())  # type: ignore[arg-type]
+    edit_json_path.write_text(plan.model_dump_json(indent=2), encoding="utf-8")
+
+    if as_json:
+        import json
+
+        click.echo(
+            json.dumps(
+                {
+                    "version": version,
+                    "video_output": str(video_out),
+                    "edit_json": str(edit_json_path),
+                    "master_preset": master_plan.preset,
+                    "plan": plan.model_dump(mode="json"),
+                },
+                indent=2,
+            )
+        )
+        return
+    click.echo(
+        f"Planned {project_name} v{version} -> {video_out} (edit.json saved to {edit_json_path})"
+    )
+
+
+def _resolve_local_skill_dirs() -> list[Path]:
+    """Return local skill directories when running inside a workspace with skills/."""
+    skills_root = Path("skills")
+    if not skills_root.is_dir():
+        return []
+    return [skills_root / "veas-director", skills_root / "veas"]
+
+
+def _resolve_audio_query(
+    audio_query: str,
+    *,
+    cc0_only: bool = False,
+    cookies_from_browser: str | None = None,
+) -> Path:
+    """Resolve an audio query or URL via AudioDiscoveryService and warn on commercial tracks."""
+    from veas.creative.audio_discovery import AudioDiscoveryError, AudioDiscoveryService
+    from veas.models.creative import AudioDiscoveryRequest
+
+    try:
+        result = AudioDiscoveryService().discover_and_fetch(
+            AudioDiscoveryRequest(
+                query=audio_query,
+                cc0_only=cc0_only,
+                cookies_from_browser=cookies_from_browser,
+            )
+        )
+    except AudioDiscoveryError as exc:
+        raise click.ClickException(str(exc)) from exc
+
+    if result.license_warning:
+        click.echo(f"WARNING: {result.license_warning}", err=True)
+    return result.local_path
+
+
+@cli.command("discover-audio")
+@click.argument("query")
+@click.option(
+    "--cc0-only",
+    is_flag=True,
+    default=False,
+    help="Restrict discovery to Openverse CC0/PDM tracks.",
+)
+@click.option(
+    "--allow-instagram-api",
+    is_flag=True,
+    default=False,
+    help="Enable opt-in Tier 1 instagrapi lookup.",
+)
+@click.option(
+    "--cookies-from-browser",
+    default=None,
+    help="Browser name for yt-dlp --cookies-from-browser.",
+)
+@click.option(
+    "--cache-dir",
+    type=click.Path(),
+    default=None,
+    help="Optional local audio cache directory.",
+)
+@click.option("--json", "as_json", is_flag=True, default=False, help="Emit raw JSON result.")
+def discover_audio(
+    query: str,
+    cc0_only: bool,
+    allow_instagram_api: bool,
+    cookies_from_browser: str | None,
+    cache_dir: str | None,
+    as_json: bool,
+) -> None:
+    """Discover and fetch a trending or royalty-free audio track into .veas/audio_cache/."""
+    from veas.creative.audio_discovery import AudioDiscoveryError, AudioDiscoveryService
+    from veas.models.creative import AudioDiscoveryRequest
+
+    service = AudioDiscoveryService(cache_dir=Path(cache_dir) if cache_dir else None)
+    try:
+        result = service.discover_and_fetch(
+            AudioDiscoveryRequest(
+                query=query,
+                cc0_only=cc0_only,
+                allow_instagram_api=allow_instagram_api,
+                cookies_from_browser=cookies_from_browser,
+                cache_dir=Path(cache_dir) if cache_dir else None,
+            )
+        )
+    except AudioDiscoveryError as exc:
+        raise click.ClickException(str(exc)) from exc
+
+    if as_json:
+        click.echo(result.model_dump_json(indent=2))
+        return
+
+    click.echo(
+        f"[{result.provider}] {result.title} -> {result.local_path} "
+        f"({result.duration_sec:.2f}s, license={result.license_tier}, cache_hit={result.cache_hit})"
+    )
+    if result.license_warning:
+        click.echo(f"WARNING: {result.license_warning}", err=True)
 
 
 def main():

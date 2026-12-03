@@ -164,18 +164,38 @@ chmod +x install.sh
 ./install.sh --target cursor --workspace /path/to/project --force
 ```
 
-### Creative Intelligence Extras
-To enable reference video analysis, beat-synced pacing, and color/subtitle style transfer (`scenedetect[opencv]`, `librosa`, `scikit-image`, `scikit-learn`):
+### Optional Extras
+
+Install only the capability groups you need:
 
 ```bash
+# Core AI transcription (faster-whisper) and scene detection (scenedetect)
+pip install -e ".[ai,scenes]"
+
+# Creative Intelligence: reference analysis, beat-synced pacing, style transfer & trend clustering
+# (scenedetect[opencv], librosa, scikit-image, scikit-learn)
 pip install -e ".[creative]"
-```
 
-### GPU Transition Shader Extras
-To enable Tier B headless GLSL transition synthesis (`moderngl` with bundled MIT-licensed `gl-transitions` shaders in `veas/creative/shaders/`):
-
-```bash
+# GPU Transition Shaders: Tier B headless GLSL synthesis (moderngl + bundled MIT gl-transitions)
 pip install -e ".[gpu]"
+
+# Multilingual & Indic Text Rendering (skia-python, pillow)
+pip install -e ".[fonts]"
+
+# Color Science & 3D LUT Synthesis (colour-science, pillow-lut)
+pip install -e ".[color]"
+
+# Subject Cut-Out Overlays & Background Segmentation (rembg, pillow)
+pip install -e ".[segmentation]"
+
+# Trending Audio Discovery & Identification (yt-dlp, ytmusicapi, shazamio)
+pip install -e ".[audio]"
+
+# Opt-in Instagram Trending Audio Lookup (instagrapi)
+pip install -e ".[social]"
+
+# Development & Test Suite (pytest, pytest-cov, ruff)
+pip install -e ".[dev]"
 ```
 
 ---
@@ -202,13 +222,17 @@ Use `-Target all` (default) to configure all supported targets, and pass `-Works
 
 VEAS includes a modular **Creative Intelligence Layer** for reference-driven filmmaking. Supplying a reference clip allows VEAS to extract its visual rhythm, acoustic cadence, color language, and motion grammar, and translate them into deterministic Pydantic v2 profiles (`veas/models/creative.py`):
 
-- **`ReferenceAnalyzer`** (`veas/creative/reference_analyzer.py`): Extracts shot boundaries, k-means dominant color palettes (hex + CIELAB), `librosa` audio fingerprints (BPM, beat onsets, spectral centroid, ZCR, energy envelope, tempo stability), and FFmpeg `mestimate` motion profiles (`static`, `gentle`, `dynamic`, `frantic`) into a `ReferenceAnalysis`.
+- **`ReferenceAnalyzer`** (`veas/creative/reference_analyzer.py`): Extracts shot boundaries, k-means dominant color palettes (hex + CIELAB), `librosa` audio fingerprints (BPM, beat onsets, spectral centroid, ZCR, energy envelope, tempo stability), FFmpeg `mestimate` motion profiles (`static`, `gentle`, `dynamic`, `frantic`), and reference text styles/cutouts (`extract_text_style`, `extract_text_cutout`) into a `ReferenceAnalysis`.
 - **`PacingEngine`** (`veas/creative/pacing_engine.py`): Generates a beat-aligned `PacingMap` with `PacingSegment` cut points and normalized energy levels from a `ReferenceAnalysis`.
-- **`StyleTransfer`** (`veas/creative/style_transfer.py`): Derives a `ColorGradeProfile` (matching one of 8 cinematic mood profiles) and a `SubtitleStyleProfile` (`word-reveal`, `fade`, `kinetic-bounce`, `typewriter`, or `none`) from reference palette, audio, and motion characteristics.
+- **`StyleTransfer`** (`veas/creative/style_transfer.py`): Derives a `ColorGradeProfile` (matching one of 8 cinematic mood profiles and resolving synthesized 33³ `.cube` LUTs via `resolve_mood_lut`) and a `SubtitleStyleProfile` (`word-reveal`, `fade`, `kinetic-bounce`, `typewriter`, or `none`) from reference palette, audio, and motion characteristics, with optional trend-profile blending.
+- **Creative Trend & Style Memory (`TrendLearner`)** (`veas/creative/trend_learner.py`): Two-layer local store (`.veas/creative/observations.jsonl` + atomic `style_memory.json`, plus opt-in `--global` `~/.veas/creative/`) with QC/feedback weighting (`PASS=1.2`, `WARNING=0.6`, `FAIL=0.0`), EMA centroids, `TrendDelta`, `GaussianMixture`/NumPy `StyleArchetype` clustering, and auto-updating sanitized skill sidecars (`skills/{veas-director,veas}/references/learned_trends.md`).
+- **Multilingual Fonts & Indic PNG Text Renderer (`FontManager`, `TextRenderer`)** (`veas/creative/font_manager.py`, `veas/creative/text_renderer.py`, `veas/creative/data/font_catalog.yaml`): On-demand license-aware catalog of 17 `OFL-1.1` font families (with Malayalam `ml` & Hindi `hi` support) cached in `.veas/fonts/oss/` plus a `.veas/fonts/personal/` `PERSONAL_USE_ONLY` slot, paired with `skia-python`/`Pillow+raqm` RGBA PNG text rendering (`.veas/cache/text_overlays/`) and `:fontsdir=` libass integration.
+- **License-Aware 3D LUT Pipeline & Look 01 S-Log3 Grading (`LutManager`)** (`veas/creative/lut_manager.py`, `veas/creative/data/lut_catalog.yaml`, `veas/creative/luts/`): Two-tier catalog of 6 vetted `MIT`/`BSD-3-Clause` `.cube` LUTs fetched on-demand to `.veas/luts/oss/` with traversal/header/SHA-256 verification, a `.veas/luts/personal/` `PERSONAL_USE_ONLY` slot, pure-NumPy 33³ `.cube` mood synthesis (`.veas/luts/generated/`), and bundled `Look01_TealOrange_Master_SLog3_65.cube` / `_33.cube` compiled with 16-bit `rgb48le` tetrahedral `lut3d` and 480-frame chunked encoding (`execute_chunked_encode` in `veas/engine/runner.py`).
+- **Trending Audio Discovery (`AudioDiscoveryService`)** (`veas/creative/audio_discovery.py`): Tiered audio discovery and caching (`.veas/audio_cache/`) supporting `ytmusicapi` + `yt-dlp` by default, opt-in `[social]` `instagrapi` lookup, `OpenverseSfxClient(category="music")` CC0/PDM fallback, optional `shazamio` identification, `ffprobe` validation, and `commercial_reference_only` license warnings.
 - **`creative_director_ext`** (`veas/creative/creative_director_ext.py`): Provides `SHOT_TYPE_SEQUENCES`, `EMOTIONAL_ARC_PROMPTS`, `CINEMATOGRAPHIC_PRINCIPLES`, `build_director_prompt()`, and `build_shot_rhythm_instruction()` for director prompt enrichment.
-- **Slow-Motion Master (`veas-slowmo-master` / `SlowMoMaster`)** (`veas/creative/slowmo_master.py`): Automatically detects cinematic slow-motion candidates using FPS headroom, motion-burst, and stability scoring; decomposes candidates into 3-phase speed-ramps (`ramp_in`, `slowmo_hold`, `ramp_out`) or `constant` holds; selects native HFR `setpts` vs. `minterpolate` optical flow (`use_minterpolate = (source_fps * rec_speed) < (eff_target_fps * 0.8)`); and supports `mute_to_music`, `pitch_preserve`, and `ambient_dip` audio modes.
-- **Storyline Architect (`veas-storyteller` / `StorylineEngine`)** (`veas/creative/storyline_engine.py`): Profiles raw video clips (motion, CIELAB dominant palette, stability, and `shot_role`: `establishing`, `action`, `detail`, `atmospheric`) and analyzes music tracks (BPM, beat grid, energy envelope, drop timestamp) to synthesize a 5-act narrative storyline (`Hook -> Setup -> Rising Action -> Climax -> Resolution`) exportable as a `StorylinePlan` and `TimelineEDL`.
-- **Editorial Transition Decider (`veas-transition-decider` / `TransitionDecider`)** (`veas/creative/transition_decider.py`): Zero-token deterministic cut-boundary classifier (`veas decide-transitions`) that evaluates act boundaries, scene deltas (`>= 0.60`), beat energy (`>= 0.75`), and speech overlap intervals to assign `hard_cut` (keeping `STREAM_COPY` eligibility when hard-cut-only), `j_cut` / `l_cut` split-edits (`0.5–1.5s` audio lead/linger), or stylized `transition` directives under a strict `--enabled/--disabled` opt-in gate.
+- **Slow-Motion Master (`veas-slowmo-master` / `SlowMoMaster`)** (`veas/creative/slowmo_master.py`): Automatically detects cinematic slow-motion candidates using FPS headroom, motion-burst, 30p-in-60p duplicate-frame detection, and stability scoring; decomposes candidates into 3-phase cubic ease-in/out speed-ramps (`ramp_in`, `slowmo_hold`, `ramp_out`) or `constant` holds; selects native HFR `setpts` vs. `minterpolate` optical flow (`use_minterpolate = (source_fps * rec_speed) < (eff_target_fps * 0.8)`); and supports `mute_to_music`, `pitch_preserve`, and `ambient_dip` audio modes.
+- **Storyline Architect (`veas-storyteller` / `StorylineEngine`)** (`veas/creative/storyline_engine.py`): Profiles raw video clips (motion, CIELAB dominant palette, stability, and `shot_role`: `establishing`, `action`, `detail`, `atmospheric`) and analyzes music tracks (BPM, beat grid, 20–150 Hz SciPy kick-band energy via `analyze_kick_band`, energy envelope, drop timestamp) to synthesize a 5-act narrative storyline (`Hook -> Setup -> Rising Action -> Climax -> Resolution`) exportable as a `StorylinePlan` and `TimelineEDL`.
+- **Editorial Transition Decider (`veas-transition-decider` / `TransitionDecider`)** (`veas/creative/transition_decider.py`): Zero-token deterministic cut-boundary classifier (`veas decide-transitions`) that evaluates act boundaries, scene deltas (`>= 0.60`), beat energy (`>= 0.75`), and speech overlap intervals to assign `hard_cut` (keeping `STREAM_COPY` eligibility when hard-cut-only), `j_cut` / `l_cut` split-edits (`0.5–1.5s` audio lead/linger), or stylized `transition` directives under a strict `--enabled/--disabled` opt-in gate, plus `beat_sync_reel` editorial grammar (`strip_transition`, `wheel_portal`, forbidden-preset validation).
 - **Cinematic Transitions Agent (`veas-transitions` / `TransitionsEngine`)** (`veas/creative/transitions_engine.py`): Opt-in (`--enabled/--disabled`) beat-aware transition planner supporting `--editorial auto|uniform`, `--backend auto|ffmpeg|moderngl|opencv`, and 18 curated `TRANSITION_PRESETS` (`dissolve`, `smoothleft`, `smoothright`, `wipeleft`, `fadeblack`, `circleopen`, `zoomin`, `radial`, `whip_pan`, `luma_fade`, `flare_leak`, `cross_zoom`, `directional_warp`, `glitch_displace`, `linear_blur`, `hblur`, `pixelize`, `diag_wipe`), including optical light-leak screen-blend transitions (procedural `gblur` + `colorbalance` or custom `--flare-asset` clip) and opt-in transition SFX (`--sfx`, `--sfx-preset`, `--sfx-path`).
 - **Tiered OSS Transition Backends (`ModernGLTransitionRenderer`, `OpenCVFlowTransitionRenderer`)** (`veas/creative/transition_backends.py`, `veas/creative/shaders/`): Tier A runs 100% in FFmpeg (`ffmpeg_xfade`, `ffmpeg_custom` using `xfade=transition=custom:expr=...` for `luma_fade`/`whip_pan`, and `acrossfade` + `apad` for `j_cut`/`l_cut` audio overlaps); optional Tier B supports headless GPU GLSL shaders via `[gpu]` `moderngl` (`moderngl_glsl` with bundled MIT `gl-transitions` shaders: `cross_zoom`, `directional_warp`, `glitch_displace`, `linear_blur`, `pixelize`) and OpenCV Farneback optical-flow synthesis (`opencv_flow`), falling back deterministically to Tier A when optional dependencies or GPU contexts are unavailable.
 - **Procedural Transition SFX Engine (`SfxEngine`)** (`veas/creative/sfx_engine.py`): Synthesizes 100% offline FFmpeg `lavfi` (`anoisesrc`/`aevalsrc`) transition sound effects (`whoosh_soft`, `whoosh_whip`, `riser`, `impact_sub`, `flare_shimmer`) and builds frame-exact peak-to-midpoint alignment (`adelay`/`atrim`, `normalize=0` `amix` bus) routed through `loudnorm` (`TP=-1.0`).
@@ -217,8 +241,8 @@ VEAS includes a modular **Creative Intelligence Layer** for reference-driven fil
 - **Cinematic Effects Agent (`veas-effects` / `EffectsEngine`)** (`veas/creative/effects_engine.py`): Opt-in pure-FFmpeg visual finishing and motion effects planner supporting 8 `EFFECT_PRESETS` (`film_grain`, `vignette`, `halation_glow`, `cinemascope`, `chromatic_aberration`, `ken_burns`, `beat_flash`, `handheld_micro`).
 - **Smart Crop Analysis (`veas-crop-analyzer` / `CropAnalyzer`)** (`veas/creative/crop_analyzer.py`): Conditional aspect-ratio cropping (`is_crop_required` checks `|src_ar - dst_ar| / dst_ar > tolerance`, only cropping when required, e.g., `16:9` → `9:16`) with automatic face/motion/edge-saliency focus detection.
 - **Photo-to-Video Animator (`veas-photo-animator` / `PhotoToVideoEngine`)** (`veas/creative/photo_engine.py`): Opt-in still-photo animation and aspect-ratio framing engine supporting 5 Ken Burns motion presets (`zoom_in`, `zoom_out`, `pan_left`, `pan_right`, `static_clean`), `blur_pillarbox` vs. `crop_fill` framing, and beat-aligned durations (`--beats` / `--bpm`).
-- **Overlay Agent (`veas-overlay` / `OverlayEngine`)** (`veas/creative/overlay_engine.py`): Opt-in visual compositing engine supporting Picture-in-Picture (`pip`), watermarks (`watermark`), timed lower-thirds (`lower_third`), and blend-mode overlays (`blend_fx` with `screen`, `overlay`, `lighten`, `add`, `multiply`).
-- **Production Master Agent (`veas-production-master` / `ProductionMaster`)** (`veas/creative/production_master.py`): Broadcast and cinema mastering planner supporting 4 `MASTERING_PRESETS` (`social_1080p`, `web_4k`, `cinema_master`, `prores_hq`), BT.709 color tagging, `highpass` + `loudnorm` + `alimiter` audio mastering, optional `cas`/`unsharp` sharpening, and `audit_edl()` pre-delivery quality gates.
+- **Overlay Agent (`veas-overlay` / `OverlayEngine`)** (`veas/creative/overlay_engine.py`): Opt-in visual compositing engine supporting Picture-in-Picture (`pip`), watermarks (`watermark`), timed lower-thirds (`lower_third`), blend-mode overlays (`blend_fx` with `screen`, `overlay`, `lighten`, `add`, `multiply`), PNG text overlays, and optional `[segmentation]` `rembg` subject cut-out ride-ins with B&W background bands.
+- **Production Master Agent (`veas-production-master` / `ProductionMaster`)** (`veas/creative/production_master.py`): Broadcast and cinema mastering planner supporting 5 `MASTERING_PRESETS` (`social_1080p`, `social_reel_punchy`, `web_4k`, `cinema_master`, `prores_hq`), BT.709 color tagging, `highpass` + `loudnorm` + `alimiter` audio mastering, optional `cas`/`unsharp` sharpening, and `audit_edl()` pre-delivery quality gates.
 
 ### 8 Cinematic Mood Profiles
 
@@ -251,6 +275,9 @@ veas analyze-reference assets/reference.mp4 --output json --style-profile --task
 #   --output, -o [json|yaml]   Output serialization format (default: json)
 #   --style-profile            Also derive and emit CreativeStyleProfile (color grade + subtitle style)
 #   --task-id, -t TEXT         Task ID used to scope output files in .veas/context/creative/ (default: VEAS-01)
+#   --learn / --no-learn       Record reference style observation into .veas/creative/ trend memory (default: learn)
+#   --tags TEXT                Comma-separated style tags to attach to the recorded observation
+#   --global                   Also mirror sanitized observation (basename only) to ~/.veas/creative/
 
 # 4. Detect cinematic slow-motion candidates & build speed-ramp plans
 veas detect-slowmo assets/raw_clips/ --target-fps 24.0 --min-confidence 0.5 --audio-mode mute_to_music --filtergraph --output .veas/context/creative/slowmo.json
@@ -264,11 +291,14 @@ veas detect-slowmo assets/raw_clips/ --target-fps 24.0 --min-confidence 0.5 --au
 #   --output, -o PATH                                    Optional file path to write SlowMotionPlan JSON
 #   --task-id, -t TEXT                                   Task ID (default: VEAS-02)
 
-# 5. Build a 5-act narrative storyline from raw clips and a music track
+# 5. Build a 5-act narrative storyline from raw clips and a music track (or --audio-query)
 veas build-storyline --clips assets/raw_clips/ --music assets/soundtrack.mp3 --theme cinematic --output .veas/context/creative/storyline.json --edl-out .veas/context/edls/storyline.edl.json
 # Options:
 #   --clips PATH                 Video clip file or directory path (required, repeatable)
-#   --music, -m PATH             Path to music track (required)
+#   --music, -m PATH             Path to music track (optional if --audio-query is provided)
+#   --audio-query TEXT           Trending audio search query or URL
+#   --cc0-only                   Restrict audio discovery to Openverse CC0/PDM
+#   --cookies-from-browser TEXT  Browser for yt-dlp cookies
 #   --theme TEXT                 Narrative theme (default: cinematic)
 #   --target-duration FLOAT      Optional target duration in seconds
 #   --json                       Emit raw StorylinePlan JSON to stdout
@@ -382,7 +412,7 @@ veas plan-overlays --pip assets/cam.mp4 --watermark assets/logo.png --lower-thir
 # 11. Build a ProductionMasterPlan and run pre-delivery quality gates
 veas master-plan --preset social_1080p --sharpen --cas --output .veas/context/creative/master.json
 # Options:
-#   --profile, --preset [social_1080p|web_4k|cinema_master|prores_hq]
+#   --profile, --preset [social_1080p|social_reel_punchy|web_4k|cinema_master|prores_hq]
 #                                Mastering output preset (default: social_1080p)
 #   --lufs FLOAT                 Override target integrated loudness (LUFS)
 #   --sharpen / --no-sharpen     Enable or disable sharpening (default: sharpen)
@@ -394,13 +424,39 @@ veas master-plan --preset social_1080p --sharpen --cas --output .veas/context/cr
 #   --output, -o PATH            Optional file path to write ProductionMasterPlan JSON
 #   --task-id, -t TEXT           Task ID (default: VEAS-04)
 
-# 12. Assemble complete video project with natural language prompt
-veas assemble "Create a tutorial cut: remove dead air, sync studio mic, apply filmic grade, export 16:9 and 9:16"
+# 12. Manage Creative Trend & Style Memory (show, rebuild, reset)
+veas trends show [--json] [--global]
+veas trends rebuild [--alpha 0.25] [--global]
+veas trends reset [--hard] [--global]
 
-# 13. Run standalone Quality Control Quartet audit
+# 13. Manage OSS & personal-use multilingual fonts (Malayalam, Hindi, Latin)
+veas fonts list [--script ml|hi|en|multi] [--fonts-dir PATH] [--json]
+veas fonts fetch "Noto Sans Malayalam" [--fonts-dir PATH] [--json]
+veas fonts scan-personal [--fonts-dir PATH] [--json]
+
+# 14. Manage OSS, personal-use, and synthesized 3D LUTs (.cube/.3dl)
+veas luts list [--category film_stock|filmic_tone|log_to_rec709|mood|personal] [--luts-dir PATH] [--json]
+veas luts fetch <name> [--luts-dir PATH] [--json]
+veas luts generate-moods [--luts-dir PATH] [--overwrite] [--json]
+veas luts scan-personal [--luts-dir PATH] [--json]
+
+# 15. Extract a TextStyleProfile (and optional RGBA PNG cutout) from a reference frame
+veas analyze-text-style assets/reference.mp4 --timestamp 2.5 --bbox 100,200,400,80 --cutout-out .veas/cache/text_cutout.png --json
+
+# 16. Compile Look 01 16-bit tetrahedral S-Log3 grading filtergraph or plan a beat-sync 9:16 reel
+veas look01-grade assets/slog3_clip.mp4 --lut-variant 65 --source-profile slog3 --json
+veas look01-reel assets/clip1.mp4 assets/clip2.mp4 --audio-query "upbeat synthwave" --profile social_reel_punchy --output-dir dist
+
+# 17. Discover and cache trending or CC0/PDM audio tracks
+veas discover-audio "upbeat electronic" [--cc0-only] [--allow-instagram-api] [--cookies-from-browser chrome] [--json]
+
+# 18. Assemble complete video project with natural language prompt
+veas assemble "Create a tutorial cut: remove dead air, sync studio mic, apply filmic grade, export 16:9 and 9:16" --apply-trends --learn-trends --audio-query "ambient tech"
+
+# 19. Run standalone Quality Control Quartet audit
 veas qc dist/master.mp4
 
-# 14. Check workspace workflow status
+# 20. Check workspace workflow status
 veas status
 ```
 
@@ -412,8 +468,8 @@ veas-lite cut --in 12.5 --out 45.0 assets/raw.mp4 -o dist/cut.mp4
 # Synchronize camera video with external studio audio
 veas-lite sync assets/camera.mp4 assets/studio_mic.wav -o dist/synced.mp4
 
-# Burn styled subtitles from transcript
-veas-lite caption assets/video.mp4 assets/transcript.json -o dist/captioned.mp4
+# Burn styled subtitles from transcript (with optional custom fonts directory)
+veas-lite caption assets/video.mp4 assets/transcript.json --fonts-dir .veas/fonts/oss -o dist/captioned.mp4
 
 # Apply dynamic sidechain ducking (music drops under dialogue)
 veas-lite duck assets/dialogue.wav assets/music.mp3 -o dist/mixed.wav
@@ -423,7 +479,7 @@ veas-lite duck assets/dialogue.wav assets/music.mp3 -o dist/mixed.wav
 
 ## Running Tests
 
-VEAS includes a comprehensive **249-test suite** across 24 test modules covering all architectural layers:
+VEAS includes a comprehensive **384-test suite** across 33 test modules covering all architectural layers:
 
 ```powershell
 # Run full test suite with coverage

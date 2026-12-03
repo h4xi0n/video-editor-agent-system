@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Dict, Optional, Tuple
 
 import numpy as np
 
+from veas.creative.lut_manager import LutError, LutManager
 from veas.models.creative import (
     AudioProfile,
     ColorGradeProfile,
+    CreativeTrendProfile,
     DominantPalette,
     MotionProfile,
     ReferenceAnalysis,
+    StyleFeatureVector,
     SubtitleStyleProfile,
 )
 
@@ -100,13 +104,122 @@ class StyleTransfer:
     }
 
     def derive_style(
-        self, reference: ReferenceAnalysis
+        self,
+        reference: ReferenceAnalysis,
+        trend_profile: Optional[CreativeTrendProfile] = None,
+        trend_blend_weight: float = 0.30,
+        tag: Optional[str] = None,
     ) -> Tuple[ColorGradeProfile, SubtitleStyleProfile]:
-        """Derive both style profiles from a ReferenceAnalysis."""
+        """Derive both style profiles from a ReferenceAnalysis, optionally blended with trends."""
         mood_key = self.match_mood(reference.palette, reference.audio)
-        color_profile = self.MOOD_PROFILES[mood_key]
-        subtitle_profile = self.select_subtitle_style(reference.motion, reference.audio)
-        return color_profile, subtitle_profile
+        ref_color = self.MOOD_PROFILES[mood_key]
+        ref_sub = self.select_subtitle_style(reference.motion, reference.audio)
+
+        if trend_profile is None or trend_blend_weight <= 0.0:
+            return ref_color, ref_sub
+
+        w = float(np.clip(trend_blend_weight, 0.0, 1.0))
+        trend_color, trend_sub = self.derive_from_trend(trend_profile, tag=tag)
+
+        blended_color = ColorGradeProfile(
+            mood=trend_color.mood if w > 0.5 else ref_color.mood,
+            shadows_rgb=tuple(
+                (1.0 - w) * ref_color.shadows_rgb[i] + w * trend_color.shadows_rgb[i]
+                for i in range(3)
+            ),  # type: ignore[arg-type]
+            midtones_rgb=tuple(
+                (1.0 - w) * ref_color.midtones_rgb[i] + w * trend_color.midtones_rgb[i]
+                for i in range(3)
+            ),  # type: ignore[arg-type]
+            highlights_rgb=tuple(
+                (1.0 - w) * ref_color.highlights_rgb[i] + w * trend_color.highlights_rgb[i]
+                for i in range(3)
+            ),  # type: ignore[arg-type]
+            saturation_scale=(1.0 - w) * ref_color.saturation_scale
+            + w * trend_color.saturation_scale,
+            contrast_scale=(1.0 - w) * ref_color.contrast_scale + w * trend_color.contrast_scale,
+            lut_name=trend_color.lut_name if w > 0.5 else ref_color.lut_name,
+        )
+
+        blended_sub = SubtitleStyleProfile(
+            animation=trend_sub.animation if w > 0.5 else ref_sub.animation,
+            font_size_scale=(1.0 - w) * ref_sub.font_size_scale + w * trend_sub.font_size_scale,
+            color_hex=trend_sub.color_hex if w > 0.5 else ref_sub.color_hex,
+            outline_weight=(1.0 - w) * ref_sub.outline_weight + w * trend_sub.outline_weight,
+            timing_lead_frames=int(
+                round((1.0 - w) * ref_sub.timing_lead_frames + w * trend_sub.timing_lead_frames)
+            ),
+        )
+        return blended_color, blended_sub
+
+    def derive_from_trend(
+        self,
+        trend_profile: CreativeTrendProfile,
+        archetype_id: Optional[str] = None,
+        tag: Optional[str] = None,
+    ) -> Tuple[ColorGradeProfile, SubtitleStyleProfile]:
+        """Synthesize (ColorGradeProfile, SubtitleStyleProfile) directly from learned trends."""
+        if archetype_id is not None:
+            for arch in trend_profile.archetypes:
+                if arch.archetype_id == archetype_id:
+                    return arch.color_grade, arch.subtitle_style
+
+        if tag is not None and tag in trend_profile.tag_centroids:
+            centroid = trend_profile.tag_centroids[tag]
+            return self._profiles_from_centroid(centroid, trend_profile.recommended_color_grade)
+
+        return trend_profile.recommended_color_grade, trend_profile.recommended_subtitle_style
+
+    def blend_target_shot_duration(
+        self,
+        reference_avg_sec: float,
+        trend_profile: Optional[CreativeTrendProfile] = None,
+        trend_blend_weight: float = 0.30,
+        tag: Optional[str] = None,
+    ) -> float:
+        """Blend reference shot duration with learned trend centroid shot duration."""
+        if trend_profile is None or trend_blend_weight <= 0.0:
+            return float(reference_avg_sec)
+
+        w = float(np.clip(trend_blend_weight, 0.0, 1.0))
+        centroid = (
+            trend_profile.tag_centroids.get(tag, trend_profile.global_centroid)
+            if tag
+            else trend_profile.global_centroid
+        )
+        return float((1.0 - w) * reference_avg_sec + w * centroid.avg_shot_duration_sec)
+
+    def _profiles_from_centroid(
+        self,
+        centroid: StyleFeatureVector,
+        fallback_color: ColorGradeProfile,
+    ) -> Tuple[ColorGradeProfile, SubtitleStyleProfile]:
+        mood_key = centroid.mood if centroid.mood in self.MOOD_PROFILES else fallback_color.mood
+        base = self.MOOD_PROFILES[mood_key]
+        color_grade = ColorGradeProfile(
+            mood=base.mood,
+            shadows_rgb=base.shadows_rgb,
+            midtones_rgb=base.midtones_rgb,
+            highlights_rgb=base.highlights_rgb,
+            saturation_scale=base.saturation_scale,
+            contrast_scale=centroid.contrast_scale,
+            lut_name=base.lut_name,
+        )
+        motion = MotionProfile(
+            mean_magnitude=centroid.motion_mean,
+            peak_magnitude=centroid.motion_mean,
+            motion_class=centroid.motion_class,
+        )
+        audio = AudioProfile(
+            bpm=centroid.bpm,
+            beat_times=[],
+            spectral_centroid_mean=centroid.spectral_centroid_mean,
+            zcr_mean=0.0,
+            energy_envelope=[],
+            tempo_stability=0.0,
+        )
+        subtitle_style = self.select_subtitle_style(motion, audio)
+        return color_grade, subtitle_style
 
     def match_mood(self, palette: DominantPalette, audio: AudioProfile) -> str:
         """Select mood key from palette temperature, brightness, saturation, and BPM."""
@@ -198,7 +311,42 @@ class StyleTransfer:
             s_quantiles = np.cumsum(s_counts).astype(np.float64) / src.size
             r_quantiles = np.cumsum(r_counts).astype(np.float64) / ref.size
             interp_vals = np.interp(s_quantiles, r_quantiles, r_values)
-            out[..., ch] = np.clip(interp_vals[bin_idx], 0, 255).astype(np.uint8).reshape(
-                target_frame.shape[:2]
+            out[..., ch] = (
+                np.clip(interp_vals[bin_idx], 0, 255)
+                .astype(np.uint8)
+                .reshape(target_frame.shape[:2])
             )
         return out
+
+    def resolve_mood_lut(
+        self,
+        mood_or_profile: str | ColorGradeProfile,
+        *,
+        luts_root: Optional[Path] = None,
+        allow_fetch: bool = False,
+    ) -> Tuple[Path, Optional[str]]:
+        """Resolve a mood name or ColorGradeProfile to a real `.cube` file on disk.
+
+        Checks personal/OSS LUT caches first (and optionally fetches if `allow_fetch=True`),
+        falling back to offline 33³ `.cube` synthesis under `.veas/luts/generated/`.
+        """
+        if isinstance(mood_or_profile, str):
+            if mood_or_profile not in self.MOOD_PROFILES:
+                raise ValueError(f"Unknown mood profile: {mood_or_profile!r}")
+            profile = self.MOOD_PROFILES[mood_or_profile]
+        else:
+            profile = mood_or_profile
+
+        manager = LutManager(luts_root=luts_root)
+        if profile.lut_name:
+            try:
+                entry, warning = manager.resolve_lut(
+                    lut_name=profile.lut_name,
+                    allow_fetch=allow_fetch,
+                )
+                if entry.local_path is not None:
+                    return entry.local_path, warning
+            except LutError:
+                pass
+
+        return manager.generate_mood_cube(profile), None

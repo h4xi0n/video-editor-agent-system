@@ -43,10 +43,11 @@ def parse_ebur128_loudness(log_output: str) -> Tuple[float, float, float]:
 def audit_loudness(
     media_path: Path,
     task_id: str,
-    target_lufs: float = -14.0,
+    target_lufs: Optional[float] = None,
     lufs_tolerance: float = 0.5,
-    true_peak_max_dbtp: float = -1.0,
+    true_peak_max_dbtp: Optional[float] = None,
     mock_output: Optional[str] = None,
+    preset_name: Optional[str] = None,
 ) -> QCAuditReport:
     """Audit audio loudness against EBU R128 / ITU-R BS.1770-4 standards.
 
@@ -56,6 +57,8 @@ def audit_loudness(
            (pre-filter for head acoustic diffraction + RLB high-pass filter for ear canal)
            with absolute gating (-70 LUFS) and relative gating (-10 LU below ungated mean).
            Default target is -14.0 LUFS +/- 0.5 LU (standard for YouTube and digital platforms).
+           When ``preset_name`` is provided (e.g. ``"social_reel_punchy"``), targets are
+           resolved from ``MASTERING_PRESETS`` unless explicitly overridden.
         2. True Peak (dBTP) Ceiling:
            Standard digital sample meters (dBFS) measure discrete digital sample points,
            failing to detect reconstructed inter-sample analog peaks. In lossy encoders (AAC/MP3)
@@ -63,6 +66,19 @@ def audit_loudness(
            audible distortion. A strict ceiling of -1.0 dBTP guarantees headroom against
            transcoding clipping.
     """
+    if preset_name is not None:
+        from veas.creative.production_master import MASTERING_PRESETS
+
+        if preset_name not in MASTERING_PRESETS:
+            raise ValueError(f"Unknown mastering preset '{preset_name}'")
+        preset_cfg = MASTERING_PRESETS[preset_name]  # type: ignore[index]
+        resolved_lufs = preset_cfg.target_lufs if target_lufs is None else target_lufs
+        resolved_tp = (
+            preset_cfg.true_peak_dbtp if true_peak_max_dbtp is None else true_peak_max_dbtp
+        )
+    else:
+        resolved_lufs = -14.0 if target_lufs is None else target_lufs
+        resolved_tp = -1.0 if true_peak_max_dbtp is None else true_peak_max_dbtp
     if mock_output is not None:
         raw_output = mock_output
     else:
@@ -90,24 +106,24 @@ def audit_loudness(
                 status=AuditStatus.FAIL,
                 measured_metrics={"error": str(e)},
                 threshold_metrics={
-                    "target_lufs": target_lufs,
-                    "true_peak_max_dbtp": true_peak_max_dbtp,
+                    "target_lufs": resolved_lufs,
+                    "true_peak_max_dbtp": resolved_tp,
                 },
                 remediation_guidance="Could not execute ebur128 loudness analysis.",
             )
 
     i_lufs, tp_dbtp, lra_lu = parse_ebur128_loudness(raw_output)
 
-    lufs_ok = abs(i_lufs - target_lufs) <= lufs_tolerance
-    tp_ok = tp_dbtp <= true_peak_max_dbtp
+    lufs_ok = abs(i_lufs - resolved_lufs) <= lufs_tolerance
+    tp_ok = tp_dbtp <= resolved_tp
     is_pass = lufs_ok and tp_ok
     status = AuditStatus.PASS if is_pass else AuditStatus.FAIL
 
     remediation = None
     if not is_pass:
         remediation = (
-            f"Audio loudness violation: Integrated={i_lufs:.1f} LUFS (target: {target_lufs:.1f} ± {lufs_tolerance}), "
-            f"True Peak={tp_dbtp:.1f} dBTP (max: {true_peak_max_dbtp:.1f} dBTP). "
+            f"Audio loudness violation: Integrated={i_lufs:.1f} LUFS (target: {resolved_lufs:.1f} ± {lufs_tolerance}), "
+            f"True Peak={tp_dbtp:.1f} dBTP (max: {resolved_tp:.1f} dBTP). "
             "Re-route to veas-soundengineer to adjust loudnorm parameters and apply -1.5 dB pre-gain trim."
         )
 
@@ -117,12 +133,12 @@ def audit_loudness(
         status=status,
         measured_metrics=LoudnessMetrics(
             integrated_lufs=i_lufs,
-            target_lufs=target_lufs,
+            target_lufs=resolved_lufs,
             lufs_tolerance=lufs_tolerance,
             true_peak_dbtp=tp_dbtp,
-            true_peak_max_dbtp=true_peak_max_dbtp,
+            true_peak_max_dbtp=resolved_tp,
             loudness_range_lu=lra_lu,
         ).model_dump(),
-        threshold_metrics={"target_lufs": target_lufs, "true_peak_max_dbtp": true_peak_max_dbtp},
+        threshold_metrics={"target_lufs": resolved_lufs, "true_peak_max_dbtp": resolved_tp},
         remediation_guidance=remediation,
     )

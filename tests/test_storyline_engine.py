@@ -200,3 +200,42 @@ def test_build_storyline_five_acts_and_diversity(monkeypatch, tmp_path):
     assert edl.audio_bed is not None
     assert edl.audio_bed.source_path == track
     assert len(edl.segments) == len(plan.beats)
+
+
+def test_veas06_kick_band_drop_detection_and_scipy_fallback(tmp_path, monkeypatch) -> None:
+    """VEAS-06 #8: 20-150 Hz kick-band onset refinement + SciPy fallback when librosa absent."""
+    import wave
+
+    import numpy as np
+
+    import veas.creative.storyline_engine as se_mod
+    from veas.creative.storyline_engine import StorylineEngine
+
+    sr = 4000
+    dur = 10.0
+    t = np.linspace(0.0, dur, int(sr * dur), endpoint=False)
+    # Slow intro (0-2s) + steady 60 Hz kick pulses at 120 BPM (every 0.5s) from 2s, louder drop at 6s
+    y = np.zeros_like(t)
+    for beat_t in np.arange(2.0, dur, 0.5):
+        amp = 1.0 if beat_t >= 6.0 else 0.45
+        mask = (t >= beat_t) & (t < beat_t + 0.08)
+        y[mask] += amp * np.sin(2.0 * np.pi * 65.0 * (t[mask] - beat_t))
+
+    engine = StorylineEngine()
+    ms = engine.analyze_music_array(y, sr, source_path="kick_test.wav")
+    assert ms.intro_skip_sec >= 1.5
+    assert 5.0 <= ms.drop_timestamp_sec <= 7.0
+    assert len(ms.beat_times) >= 6
+
+    wav_path = tmp_path / "kick.wav"
+    pcm = (np.clip(y, -1.0, 1.0) * 32767).astype(np.int16)
+    with wave.open(str(wav_path), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(pcm.tobytes())
+
+    monkeypatch.setattr(se_mod, "librosa", None)
+    ms_fallback = engine.analyze_music(wav_path)
+    assert ms_fallback.intro_skip_sec >= 1.5
+    assert 5.0 <= ms_fallback.drop_timestamp_sec <= 7.0

@@ -27,3 +27,7 @@ description: Tier 4 EBU R128 loudness mastering, sidechain ducking, and acoustic
 
 DONE
 ```
+
+
+## Look 01 Social Reel Loudness (`-8.0 LUFS`)
+- `social_reel_punchy` targets `-8.0 LUFS` integrated and `-1.0 dBTP` true peak with ~4.5 dB music ducking under targeted transition SFX cues.

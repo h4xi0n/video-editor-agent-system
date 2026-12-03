@@ -342,3 +342,69 @@ def test_route_transition_decide_before_cinematic_transitions(tmp_path):
     machine.handoff = machine.handoff.model_copy(update={"transition_decide": True})
     machine.transition_next_tier("veas-transition-decider")
     assert machine.handoff.transition_decide is True
+
+
+def test_handoff_io_and_coordinator_trend_flags(tmp_path):
+    """VEAS-05 #14 & #15: learn_trends/apply_trends roundtrip & CoordinatorStateMachine propagation."""
+    default_brief = HandoffBrief(
+        task_id="TREND-DEF",
+        target_agent="veas-coordinator",
+        goal="Default",
+        deliverable="Done",
+    )
+    assert default_brief.learn_trends is False
+    assert default_brief.apply_trends is False
+
+    trend_brief = HandoffBrief(
+        task_id="TREND-IO",
+        target_agent="veas-coordinator",
+        goal="Apply and learn trends",
+        deliverable="Done",
+        learn_trends=True,
+        apply_trends=True,
+        slow_motion=True,
+    )
+    assert evaluate_routing_predicates(trend_brief) == "veas-slowmo-master"
+
+    handoff_file = tmp_path / "TREND-IO.md"
+    write_handoff(trend_brief, handoff_file)
+    loaded = read_handoff(handoff_file)
+    assert loaded.learn_trends is True
+    assert loaded.apply_trends is True
+
+    machine = CoordinatorStateMachine(task_id="FWD-TREND", workspace_root=tmp_path)
+    machine.handoff = machine.handoff.model_copy(
+        update={"learn_trends": True, "apply_trends": True}
+    )
+    machine.transition_next_tier("veas-director")
+    assert machine.handoff.learn_trends is True
+    assert machine.handoff.apply_trends is True
+
+
+def test_veas06_coordinator_look01_reel_flag_propagation(tmp_path) -> None:
+    """VEAS-06 #12: HandoffBrief.look01_reel propagates across transition_next_tier with extra=forbid."""
+    sm = CoordinatorStateMachine(task_id="LOOK01-COORD", workspace_root=tmp_path)
+    sm.handoff = sm.handoff.model_copy(update={"look01_reel": True, "color_grade": True})
+    sm.transition_next_tier(target_agent="veas-colorist", goal="Grade Look 01")
+    assert sm.handoff.look01_reel is True
+    assert evaluate_routing_predicates(sm.handoff) == "veas-colorist"
+
+
+def test_veas07_handoff_audio_query_roundtrip_and_propagation(tmp_path) -> None:
+    """VEAS-07 #12: HandoffBrief.audio_query roundtrips and propagates across transition_next_tier."""
+    brief = HandoffBrief(
+        task_id="AUDIO-Q",
+        target_agent="veas-coordinator",
+        goal="Discover trending audio",
+        deliverable="AudioAcquisitionResult",
+        audio_query="phonk drift beat",
+    )
+    handoff_file = tmp_path / "AUDIO-Q.md"
+    write_handoff(brief, handoff_file)
+    loaded = read_handoff(handoff_file)
+    assert loaded.audio_query == "phonk drift beat"
+
+    sm = CoordinatorStateMachine(task_id="AUDIO-FWD", workspace_root=tmp_path)
+    sm.handoff = sm.handoff.model_copy(update={"audio_query": "synthwave drive"})
+    sm.transition_next_tier(target_agent="veas-storyteller", goal="Build storyline")
+    assert sm.handoff.audio_query == "synthwave drive"

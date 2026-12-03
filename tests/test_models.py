@@ -192,3 +192,23 @@ def test_export_schemas(tmp_path):
         assert target_file.exists()
         schema_json = json.loads(target_file.read_text(encoding="utf-8"))
         assert "properties" in schema_json or "$defs" in schema_json
+
+
+def test_color_grade_spec_lut_defaults_and_bounds():
+    """VEAS-06 #1: ColorGradeSpec defaults and bounds for lut_intensity and lut_interp."""
+    cg = ColorGradeSpec()
+    assert cg.lut_intensity == 1.0
+    assert cg.lut_interp == "tetrahedral"
+
+    cg_custom = ColorGradeSpec(lut_intensity=0.65, lut_interp="trilinear")
+    assert cg_custom.lut_intensity == 0.65
+    assert cg_custom.lut_interp == "trilinear"
+
+    with pytest.raises(ValidationError):
+        ColorGradeSpec(lut_intensity=-0.1)
+
+    with pytest.raises(ValidationError):
+        ColorGradeSpec(lut_intensity=1.1)
+
+    with pytest.raises(ValidationError):
+        ColorGradeSpec(lut_interp="cubic")  # type: ignore[arg-type]

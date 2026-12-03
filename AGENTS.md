@@ -25,10 +25,12 @@ VEAS is an autonomous 6-tier multi-agent post-production framework built on 100%
 - `veas analyze-crop <input> --target-ar 9:16` — Conditional focus-aware smart crop analysis
 - `veas plan-photos <photo_paths...> [--motion zoom_in]` — Plan opt-in still-photo Ken Burns animation & framing
 - `veas plan-overlays [--pip ...] [--watermark ...]` — Plan opt-in PiP, watermark, lower-third & blend FX overlays
-- `veas master-plan --profile social_1080p` — Build broadcast/cinema `ProductionMasterPlan` & audit gates
+- `veas master-plan --profile social_1080p` — Build broadcast/cinema `ProductionMasterPlan` & audit gates (`social_1080p`, `social_reel_punchy`, `web_4k`, `cinema_master`, `prores_hq`)
+- `veas look01-grade <clip>` — Compile Look 01 16-bit `rgb48le` tetrahedral S-Log3 LUT grade (`veas/creative/luts/`)
+- `veas look01-reel <clips...>` — Plan & version Look 01 `beat_sync_reel` 9:16 edit (`edit.json` + `_edit_vN.mp4`, `social_reel_punchy` at `-8.0 LUFS`)
 - `veas qc <file>` — Run Quality Control Quartet
 - `veas-lite cut|sync|caption|duck` — Single-turn fast-path FFmpeg operations
 
 ## Zero-Token Routing & Skills
 
-Specialist skills live in `skills/<skill-name>/SKILL.md`. Coordinator routing (`veas/core/coordinator.py`) dispatches deterministically via boolean flags on `HandoffBrief` (`slow_motion`, `storyline_build`, `transition_decide`, `cinematic_transitions`, `cinematic_effects`, `smart_crop`, `photo_integration`, `overlay_enabled`, `production_master`, `analyze_reference`, `audio_sync`, `color_grade`, `creative_grade`, `sidechain_ducking`, `kinetic_subtitles`, `run_qc`, `vertical_reframe`).
+Specialist skills live in `skills/<skill-name>/SKILL.md`. Coordinator routing (`veas/core/coordinator.py`) dispatches deterministically via boolean flags on `HandoffBrief` (`slow_motion`, `storyline_build`, `transition_decide`, `cinematic_transitions`, `cinematic_effects`, `smart_crop`, `photo_integration`, `overlay_enabled`, `production_master`, `analyze_reference`, `audio_sync`, `color_grade`, `creative_grade`, `sidechain_ducking`, `kinetic_subtitles`, `run_qc`, `vertical_reframe`, `learn_trends`, `apply_trends`, `look01_reel`). Optional `[segmentation]` extra (`rembg`) powers subject cut-out overlays.

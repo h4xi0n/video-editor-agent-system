@@ -36,6 +36,26 @@ creative = [
 gpu = [
     "moderngl>=5.10.0",
 ]
+fonts = [
+    "skia-python>=87.5",
+    "pillow>=10.0.0",
+]
+color = [
+    "colour-science>=0.4.4",
+    "pillow-lut>=1.0.1",
+]
+segmentation = [
+    "rembg>=2.0.50",
+    "pillow>=10.0.0",
+]
+audio = [
+    "yt-dlp>=2024.10.0",
+    "ytmusicapi>=1.8.0",
+    "shazamio>=0.7.0",
+]
+social = [
+    "instagrapi>=2.1.0",
+]
 dev = [
     "pytest>=8.0.0",
     "pytest-cov>=5.0.0",
@@ -51,6 +71,9 @@ packages = ["veas"]
 artifacts = [
     "veas/creative/shaders/*.glsl",
     "veas/creative/shaders/NOTICE",
+    "veas/creative/data/*.yaml",
+    "veas/creative/luts/*.cube",
+    "veas/creative/luts/NOTICE",
 ]
 
 [tool.ruff]

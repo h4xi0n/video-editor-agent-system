@@ -34,6 +34,30 @@ MASTERING_PRESETS: Dict[MasteringPresetName, MasteringPreset] = {
         min_bitrate_bps=4_000_000,
         movflags_faststart=True,
     ),
+    "social_reel_punchy": MasteringPreset(
+        name="social_reel_punchy",
+        container=".mp4",
+        video_codec="libx264",
+        pixel_format="yuv420p",
+        crf=18,
+        preset_speed="slow",
+        profile_v="high",
+        level_v="4.2",
+        maxrate_bps=8_000_000,
+        bufsize_bps=16_000_000,
+        target_fps=30.0,
+        audio_codec="aac",
+        audio_bitrate="256k",
+        audio_sample_rate=48000,
+        target_width=1080,
+        target_height=1920,
+        target_lufs=-8.0,
+        true_peak_dbtp=-1.0,
+        lra_lu=7.0,
+        sharpen_strength=0.15,
+        min_bitrate_bps=4_000_000,
+        movflags_faststart=True,
+    ),
     "web_4k": MasteringPreset(
         name="web_4k",
         container=".mp4",
@@ -146,6 +170,12 @@ class ProductionMaster:
             encode_args.extend(["-level:v", preset.level_v])
         if preset.prores_profile is not None:
             encode_args.extend(["-profile:v", str(preset.prores_profile), "-vendor", "apl0"])
+        if preset.maxrate_bps is not None:
+            encode_args.extend(["-maxrate", str(preset.maxrate_bps)])
+        if preset.bufsize_bps is not None:
+            encode_args.extend(["-bufsize", str(preset.bufsize_bps)])
+        if preset.target_fps is not None:
+            encode_args.extend(["-r", f"{preset.target_fps:g}"])
 
         encode_args.extend(
             [
@@ -203,7 +233,12 @@ class ProductionMaster:
         checks: List[ProductionAuditCheck] = []
 
         # 1. Even dimensions check
-        if edl.target_width > 0 and edl.target_height > 0 and edl.target_width % 2 == 0 and edl.target_height % 2 == 0:
+        if (
+            edl.target_width > 0
+            and edl.target_height > 0
+            and edl.target_width % 2 == 0
+            and edl.target_height % 2 == 0
+        ):
             checks.append(
                 ProductionAuditCheck(
                     check_name="even_dimensions",

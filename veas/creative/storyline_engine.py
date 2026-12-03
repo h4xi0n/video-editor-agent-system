@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import wave
 from pathlib import Path
-from typing import Dict, List, Literal, Optional
+from typing import Dict, List, Literal, Optional, Tuple
 
 import numpy as np
+from scipy import signal as scipy_signal
 
 from veas.creative.reference_analyzer import ReferenceAnalyzer
 from veas.creative.slowmo_master import SlowMoMaster, collect_video_paths
@@ -102,12 +103,114 @@ class StorylineEngine:
             )
         return profiles
 
+    @staticmethod
+    def analyze_kick_band(
+        y: np.ndarray,
+        sr: int,
+    ) -> Tuple[List[float], List[float], float, Optional[float], float]:
+        """Refine beat onsets, intro-skip, dip, and drop timestamps using a 20-150 Hz kick bandpass.
+
+        Works with pure SciPy/NumPy so both [creative] and core-only installs get kick-band
+        beat/drop detection.
+        """
+        duration_sec = max(1.0, len(y) / max(sr, 1))
+        if len(y) < 32 or sr <= 350:
+            n_pts = max(10, int(duration_sec * 10))
+            return [0.5] * n_pts, [], 0.0, None, duration_sec * 0.65
+
+        nyq = 0.5 * sr
+        low = max(20.0 / nyq, 1e-4)
+        high = min(150.0 / nyq, 0.99)
+        if high <= low:
+            low, high = 0.01, 0.45
+        sos = scipy_signal.butter(4, [low, high], btype="bandpass", output="sos")
+        kick_y = scipy_signal.sosfiltfilt(sos, y.astype(np.float64))
+
+        step = max(1, int(sr / 10))
+        chunks = [
+            float(np.sqrt(np.mean(kick_y[i : i + step] ** 2)))
+            for i in range(0, len(kick_y), step)
+        ]
+        env = np.asarray(chunks, dtype=np.float64)
+        mx = float(np.max(env)) if len(env) > 0 else 1.0
+        norm_env = np.clip(env / max(mx, 1e-6), 0.0, 1.0)
+
+        # Peak-pick kick onsets (minimum ~0.25s between kicks -> distance=2 at 10 Hz)
+        peaks, _ = scipy_signal.find_peaks(norm_env, height=0.25, distance=2)
+        kick_beats = [round(float(p) / 10.0, 3) for p in peaks]
+
+        # Skip slow intro: first frame where kick energy reaches >= 35% of peak
+        intro_candidates = np.where(norm_env >= 0.35)[0]
+        intro_skip_sec = round(float(intro_candidates[0]) / 10.0, 3) if len(intro_candidates) > 0 else 0.0
+
+        # Drop detection: largest positive 1-second energy jump after intro
+        drop_idx = int(np.argmax(norm_env))
+        if len(norm_env) > 12:
+            diffs = norm_env[5:] - norm_env[:-5]
+            start_search = min(len(diffs) - 1, max(0, int(intro_skip_sec * 10)))
+            if start_search < len(diffs):
+                best_jump = int(np.argmax(diffs[start_search:])) + start_search
+                drop_idx = min(len(norm_env) - 1, best_jump + 5)
+        drop_ts = round(float(drop_idx) / 10.0, 3)
+
+        # Dip detection: local minimum in the 3s window before the drop
+        dip_ts: Optional[float] = None
+        w_start = max(0, drop_idx - 30)
+        if drop_idx > w_start + 2:
+            dip_local = w_start + int(np.argmin(norm_env[w_start:drop_idx]))
+            dip_ts = round(float(dip_local) / 10.0, 3)
+
+        return (
+            [round(float(v), 4) for v in norm_env],
+            kick_beats,
+            intro_skip_sec,
+            dip_ts,
+            drop_ts,
+        )
+
+    def analyze_music_array(
+        self,
+        y: np.ndarray,
+        sr: int,
+        source_path: str = "memory.wav",
+    ) -> MusicStructure:
+        """Analyze an in-memory mono waveform using kick-band onset refinement (SciPy)."""
+        duration_sec = max(1.0, len(y) / max(sr, 1))
+        energy_envelope, kick_beats, intro_skip_sec, dip_ts, kick_drop_ts = self.analyze_kick_band(
+            y, sr
+        )
+        bpm = 120.0
+        if len(kick_beats) >= 2:
+            ibis = np.diff(kick_beats)
+            med_ibi = float(np.median(ibis))
+            if med_ibi > 0.15:
+                bpm = float(np.clip(60.0 / med_ibi, 40.0, 300.0))
+        beat_times = kick_beats or [
+            round(t, 3) for t in np.arange(0.0, duration_sec, 60.0 / bpm)
+        ]
+        zones, seg_drop_ts = self._segment_music_zones(energy_envelope, duration_sec)
+        drop_ts = kick_drop_ts if kick_drop_ts > 0.0 else seg_drop_ts
+        return MusicStructure(
+            source_path=source_path,
+            duration_sec=round(duration_sec, 3),
+            bpm=round(bpm, 2),
+            beat_times=sorted(beat_times),
+            energy_envelope=energy_envelope,
+            zones=zones,
+            drop_timestamp_sec=round(drop_ts, 3),
+            intro_skip_sec=intro_skip_sec,
+            dip_timestamp_sec=dip_ts,
+        )
+
     def analyze_music(self, music_path: Path) -> MusicStructure:
-        """Analyze a music track's BPM, beat grid, energy envelope, and structural zones."""
+        """Analyze a music track's BPM, beat grid, kick-band drops, and structural zones."""
         bpm = 120.0
         duration_sec = 30.0
         beat_times: List[float] = []
         energy_envelope: List[float] = []
+        intro_skip_sec = 0.0
+        dip_ts: Optional[float] = None
+        kick_drop_ts: Optional[float] = None
 
         if librosa is not None:
             try:
@@ -125,6 +228,16 @@ class StorylineEngine:
                     peak = float(np.max(rms)) if len(rms) > 0 else 1.0
                     norm = rms / max(peak, 1e-6)
                     energy_envelope = [round(float(v), 4) for v in np.clip(norm, 0.0, 1.0)]
+                    _, kick_beats, intro_skip_sec, dip_ts, kick_drop_ts = self.analyze_kick_band(
+                        y, int(sr)
+                    )
+                    if kick_beats and beat_times:
+                        beat_times = [
+                            min(kick_beats, key=lambda kb: abs(kb - bt))
+                            if abs(min(kick_beats, key=lambda kb: abs(kb - bt)) - bt) <= 0.12
+                            else bt
+                            for bt in beat_times
+                        ]
             except Exception:
                 energy_envelope = []
 
@@ -138,14 +251,15 @@ class StorylineEngine:
                         duration_sec = max(1.0, n_frames / sr)
                         raw = np.frombuffer(wf.readframes(n_frames), dtype=np.int16).astype(float)
                         if len(raw) > 0:
-                            step = max(1, int(sr / 10))
-                            chunks = [
-                                np.sqrt(np.mean(raw[i : i + step] ** 2))
-                                for i in range(0, len(raw), step)
-                            ]
-                            arr = np.asarray(chunks, dtype=float)
-                            mx = float(np.max(arr)) if len(arr) > 0 else 1.0
-                            energy_envelope = [round(float(v), 4) for v in arr / max(mx, 1e-6)]
+                            (
+                                energy_envelope,
+                                kick_beats,
+                                intro_skip_sec,
+                                dip_ts,
+                                kick_drop_ts,
+                            ) = self.analyze_kick_band(raw, int(sr))
+                            if kick_beats:
+                                beat_times = kick_beats
                 except Exception:
                     energy_envelope = []
 
@@ -165,7 +279,8 @@ class StorylineEngine:
             beat_interval = 60.0 / bpm
             beat_times = [round(t, 3) for t in np.arange(0.0, duration_sec, beat_interval)]
 
-        zones, drop_ts = self._segment_music_zones(energy_envelope, duration_sec)
+        zones, seg_drop_ts = self._segment_music_zones(energy_envelope, duration_sec)
+        drop_ts = kick_drop_ts if (kick_drop_ts is not None and kick_drop_ts > 0.0) else seg_drop_ts
         return MusicStructure(
             source_path=str(music_path),
             duration_sec=round(duration_sec, 3),
@@ -174,6 +289,8 @@ class StorylineEngine:
             energy_envelope=energy_envelope,
             zones=zones,
             drop_timestamp_sec=round(drop_ts, 3),
+            intro_skip_sec=intro_skip_sec,
+            dip_timestamp_sec=dip_ts,
         )
 
     @staticmethod

@@ -692,3 +692,230 @@ def test_compile_mixed_transition_and_hard_cut_stream_copy(tmp_path):
     assert "apad=pad_dur=0.800" in cmd_str
     assert "xfade=transition=custom:" in cmd_str
     assert "blend=all_mode=screen" in cmd_str
+
+
+def test_compile_subtitles_with_fonts_dir_escapes_windows_drive_colon(tmp_path):
+    """VEAS-05 #12: SubtitleSpec.fonts_dir compiles :fontsdir=<sanitized_path>."""
+    edl = TimelineEDL(
+        task_id="SUB-FONTSDIR",
+        segments=[
+            VideoSegment(
+                segment_id="seg_01",
+                source_path=Path("clip.mp4"),
+                in_point_sec=0.0,
+                out_point_sec=5.0,
+                execution_mode=ExecutionMode.FRAME_ACCURATE,
+            )
+        ],
+        subtitles=SubtitleSpec(
+            transcript_path=Path("subs.srt"),
+            burn_in=True,
+            fonts_dir=Path(r"C:\Users\demo\.veas\fonts\oss"),
+        ),
+    )
+    cmd, _ = compile_timeline_filtergraph(edl, tmp_path)
+    cmd_str = " ".join(cmd)
+    assert r":fontsdir=C\:/Users/demo/.veas/fonts/oss:" in cmd_str
+
+
+def test_compile_color_grade_tetrahedral_default_no_blend(tmp_path):
+    """VEAS-06 #3: lut_intensity=1.0 emits lut3d=file=...:interp=tetrahedral without split/blend."""
+    edl = TimelineEDL(
+        task_id="COLOR-TETRA",
+        segments=[
+            VideoSegment(
+                segment_id="seg_01",
+                source_path=Path("clip.mp4"),
+                in_point_sec=0.0,
+                out_point_sec=5.0,
+                execution_mode=ExecutionMode.FRAME_ACCURATE,
+            )
+        ],
+        color_grade=ColorGradeSpec(lut_path=Path("grades/film.cube")),
+    )
+    cmd, _ = compile_timeline_filtergraph(edl, tmp_path)
+    cmd_str = " ".join(cmd)
+    assert "lut3d=file=grades/film.cube:interp=tetrahedral" in cmd_str
+    assert "split[lut_base][lut_src]" not in cmd_str
+    assert "blend=all_mode=normal" not in cmd_str
+
+
+def test_compile_color_grade_lut_intensity_blend(tmp_path):
+    """VEAS-06 #4: 0.0 < lut_intensity < 1.0 wraps lut3d with split + blend opacity."""
+    edl = TimelineEDL(
+        task_id="COLOR-BLEND",
+        segments=[
+            VideoSegment(
+                segment_id="seg_01",
+                source_path=Path("clip.mp4"),
+                in_point_sec=0.0,
+                out_point_sec=5.0,
+                execution_mode=ExecutionMode.FRAME_ACCURATE,
+            )
+        ],
+        color_grade=ColorGradeSpec(
+            lut_path=Path("grades/film.cube"),
+            lut_intensity=0.65,
+        ),
+    )
+    cmd, _ = compile_timeline_filtergraph(edl, tmp_path)
+    cmd_str = " ".join(cmd)
+    assert (
+        "split[lut_base][lut_src];"
+        "[lut_src]lut3d=file=grades/film.cube:interp=tetrahedral[lut_graded];"
+        "[lut_base][lut_graded]blend=all_mode=normal:all_opacity=0.65[vcolor]"
+    ) in cmd_str
+
+
+def test_compile_color_grade_lut_zero_and_haldclut_png(tmp_path):
+    """VEAS-06 #5: lut_intensity=0.0 skips LUT while keeping eq; .png emits haldclut."""
+    edl_zero = TimelineEDL(
+        task_id="COLOR-ZERO",
+        segments=[
+            VideoSegment(
+                segment_id="seg_01",
+                source_path=Path("clip.mp4"),
+                in_point_sec=0.0,
+                out_point_sec=5.0,
+                execution_mode=ExecutionMode.FRAME_ACCURATE,
+            )
+        ],
+        color_grade=ColorGradeSpec(
+            lut_path=Path("grades/film.cube"),
+            lut_intensity=0.0,
+            contrast=1.1,
+        ),
+    )
+    cmd_zero, _ = compile_timeline_filtergraph(edl_zero, tmp_path)
+    zero_str = " ".join(cmd_zero)
+    assert "eq=contrast=1.10" in zero_str
+    assert "lut3d=" not in zero_str
+    assert "haldclut=" not in zero_str
+
+    edl_png = TimelineEDL(
+        task_id="COLOR-HALD",
+        segments=[
+            VideoSegment(
+                segment_id="seg_01",
+                source_path=Path("clip.mp4"),
+                in_point_sec=0.0,
+                out_point_sec=5.0,
+                execution_mode=ExecutionMode.FRAME_ACCURATE,
+            )
+        ],
+        color_grade=ColorGradeSpec(
+            lut_path=Path("grades/kodak_hald.png"),
+            lut_intensity=1.0,
+        ),
+    )
+    cmd_png, _ = compile_timeline_filtergraph(edl_png, tmp_path)
+    png_str = " ".join(cmd_png)
+    assert str(Path("grades/kodak_hald.png")) in png_str
+    assert "[1:v]haldclut=interp=tetrahedral[vcolor]" in png_str
+
+
+def test_compile_color_grade_lut_blend_with_eq_and_effects(tmp_path):
+    """VEAS-06 #6: Combined eq + lut3d (lut_intensity=0.65) + EffectsEngine has no pad collisions."""
+    from veas.models.creative import EffectDirective, EffectsPlan
+
+    edl = TimelineEDL(
+        task_id="COLOR-FX-COMBO",
+        segments=[
+            VideoSegment(
+                segment_id="seg_01",
+                source_path=Path("clip.mp4"),
+                in_point_sec=0.0,
+                out_point_sec=5.0,
+                execution_mode=ExecutionMode.FRAME_ACCURATE,
+            )
+        ],
+        color_grade=ColorGradeSpec(
+            lut_path=Path("grades/film.cube"),
+            lut_intensity=0.65,
+            contrast=1.15,
+        ),
+        effects_plan=EffectsPlan(
+            enabled=True,
+            directives=[
+                EffectDirective(preset="halation_glow", scope="global", intensity=0.5),
+                EffectDirective(preset="film_grain", scope="global", intensity=0.3),
+            ],
+        ),
+    )
+    cmd, _ = compile_timeline_filtergraph(edl, tmp_path)
+    cmd_str = " ".join(cmd)
+    assert "eq=contrast=1.15" in cmd_str
+    assert "[vcolor_pre]split[lut_base][lut_src]" in cmd_str
+    assert "blend=all_mode=normal:all_opacity=0.65[vcolor]" in cmd_str
+    assert "[vcolor]" in cmd_str
+    assert "[vfx]" in cmd_str
+    assert "-map [vfx]" in cmd_str
+
+
+def test_veas06_look01_rgb48le_filtergraph_and_windows_path(tmp_path) -> None:
+    """VEAS-06 #3 & #4: Look 01 16-bit tetrahedral LUT chain, Windows escaping, and double-effect guard."""
+    from pathlib import Path
+
+    from veas.engine.filtergraph import build_look01_color_grade_spec, compile_timeline_filtergraph
+    from veas.models.creative import EffectDirective, EffectsPlan
+    from veas.models.edl import ExecutionMode, TimelineEDL, VideoSegment
+
+    win_lut = Path(r"C:\Users\Test User\Look 01.cube")
+    cg = build_look01_color_grade_spec(lut_path=win_lut)
+    seg = VideoSegment(
+        segment_id="s1",
+        source_path=Path("clip.mp4"),
+        in_point_sec=0.0,
+        out_point_sec=4.0,
+        execution_mode=ExecutionMode.FRAME_ACCURATE,
+    )
+    effects = EffectsPlan(
+        enabled=True,
+        directives=[
+            EffectDirective(preset="vignette", scope="global", intensity=0.5),
+            EffectDirective(preset="film_grain", scope="global", intensity=0.5),
+            EffectDirective(preset="halation_glow", scope="global", intensity=0.4),
+        ],
+    )
+    edl = TimelineEDL(
+        task_id="LOOK01-FG",
+        segments=[seg],
+        color_grade=cg,
+        effects_plan=effects,
+    )
+    cmd, _ = compile_timeline_filtergraph(edl, tmp_path / "scratch")
+    fc = cmd[cmd.index("-filter_complex") + 1]
+    assert "scale=in_range=tv:in_color_matrix=bt709:flags=lanczos" in fc
+    assert "format=rgb48le" in fc
+    assert "lut3d=file=" in fc
+    assert ":interp=tetrahedral" in fc
+    assert "vignette=PI/8" in fc
+    assert "noise=c0s=4:c0f=t" in fc
+    # Double vignette/grain skipped; halation_glow still emitted
+    assert fc.count("vignette=") == 1
+    assert "gblur=" in fc
+
+
+def test_veas06_slog3_warning_and_contact_sheet_commands(caplog) -> None:
+    """VEAS-06 #5 & #6: Non-S-Log3 warning and contact-sheet / comparison-still commands."""
+    from pathlib import Path
+
+    from veas.engine.filtergraph import (
+        build_comparison_still_command,
+        build_contact_sheet_command,
+        check_slog3_profile,
+    )
+
+    with caplog.at_level("WARNING"):
+        warn = check_slog3_profile(color_transfer="bt709")
+        assert warn is not None and "S-Log3" in warn
+    assert check_slog3_profile(source_log_profile="slog3") is None
+
+    cs_cmd = build_contact_sheet_command(Path("clip.mp4"), Path("sheet.png"), fps=4.0)
+    assert "fps=4" in " ".join(cs_cmd)
+    assert "drawtext=" in " ".join(cs_cmd)
+
+    cmp_cmd = build_comparison_still_command(
+        Path("raw.mp4"), Path("graded.mp4"), Path("cmp.png"), timestamp_sec=2.5
+    )
+    assert "hstack=inputs=2" in " ".join(cmp_cmd)

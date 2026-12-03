@@ -75,19 +75,26 @@ def sync(video_file: str, audio_file: str, output: str):
 @click.argument("video_file", type=click.Path(exists=False))
 @click.argument("transcript_file", type=click.Path(exists=False))
 @click.option("--output", "-o", type=click.Path(), default=None, help="Output file path")
-def caption(video_file: str, transcript_file: str, output: str):
+@click.option(
+    "--fonts-dir", type=click.Path(), default=None, help="Optional fonts directory for libass"
+)
+def caption(video_file: str, transcript_file: str, output: str, fonts_dir: str | None):
     """Burn styled captions from transcript onto video."""
     v_path = Path(video_file)
     t_path = Path(transcript_file)
     out_p = Path(output) if output else v_path.with_name(f"{v_path.stem}_captioned{v_path.suffix}")
 
     escaped_sub = sanitize_ffmpeg_filter_path(t_path)
+    sub_filter = f"subtitles={escaped_sub}"
+    if fonts_dir:
+        escaped_fonts = sanitize_ffmpeg_filter_path(fonts_dir)
+        sub_filter = f"{sub_filter}:fontsdir={escaped_fonts}"
     cmd = [
         "ffmpeg",
         "-i",
         str(v_path),
         "-vf",
-        f"subtitles={escaped_sub}",
+        sub_filter,
         "-c:a",
         "copy",
         str(out_p),

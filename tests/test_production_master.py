@@ -90,3 +90,26 @@ def test_audit_edl_pass_and_fail_cases():
 
     checks_br = master.audit_edl(valid_edl, preset_name="web_4k", estimated_bitrate_bps=1_000_000)
     assert any(c.check_name == "bitrate_crf_floor" and c.status == "FAIL" for c in checks_br)
+
+
+def test_veas06_social_reel_punchy_mastering_preset() -> None:
+    """VEAS-06 #11: social_reel_punchy preset emits 1080x1920, 30fps, 8M/16M, -8.0 LUFS."""
+    from veas.creative.production_master import ProductionMaster
+
+    master = ProductionMaster()
+    preset = master.get_preset("social_reel_punchy")
+    assert preset.target_width == 1080
+    assert preset.target_height == 1920
+    assert preset.target_fps == 30.0
+    assert preset.maxrate_bps == 8_000_000
+    assert preset.bufsize_bps == 16_000_000
+    assert preset.target_lufs == -8.0
+
+    plan = master.build_master_plan("social_reel_punchy")
+    args = " ".join(plan.ffmpeg_encode_args)
+    assert "-crf 18" in args
+    assert "-maxrate 8000000" in args
+    assert "-bufsize 16000000" in args
+    assert "-r 30" in args
+    assert "-b:a 256k" in args
+    assert "loudnorm=I=-8.0:TP=-1.0:LRA=7.0" in plan.audio_filter_chain

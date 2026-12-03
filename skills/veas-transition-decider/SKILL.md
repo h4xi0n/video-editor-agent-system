@@ -20,3 +20,8 @@ Tier 3 Editorial Assembly specialist responsible for classifying every adjacent 
 - **Strict Opt-In Gate:** Never emit directives when `enabled=False` (`--disabled`).
 - Degrade gracefully when optional Tier 1/2 intelligence (`storyline_plan`, `scene_deltas`, `speech_intervals`, `beat_times`) is absent.
 - Report completion with `DONE`.
+
+
+## Look 01 `beat_sync_reel` Editorial Profile
+- `editorial_profile="beat_sync_reel"` forbids `whip_pan`, `glitch_displace`, `circleopen`, `pixelize`, `directional_warp`, and whiteout flashes.
+- `validate_look01_edit_plan()` validates `edit.json` (`Look01EditPlan`) and forbids repeated clips except `is_end_ramp=True` or `is_bw_band=True` snippets.

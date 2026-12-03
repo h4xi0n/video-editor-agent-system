@@ -51,8 +51,14 @@ def test_plugin_manifest_valid() -> None:
 def test_veas03_specialist_skills_updated():
     """VEAS-03 #11: veas-transitions, veas-soundengineer, and veas-qc-auditor document new VEAS-03 features."""
     checks = {
-        "skills/veas-transitions/SKILL.md": ("veas-transitions", ["flare_leak", "--sfx", "--sfx-preset"]),
-        "skills/veas-soundengineer/SKILL.md": ("veas-soundengineer", ["fetch-sfx", "normalize=0", "a_sfx_mix"]),
+        "skills/veas-transitions/SKILL.md": (
+            "veas-transitions",
+            ["flare_leak", "--sfx", "--sfx-preset"],
+        ),
+        "skills/veas-soundengineer/SKILL.md": (
+            "veas-soundengineer",
+            ["fetch-sfx", "normalize=0", "a_sfx_mix"],
+        ),
         "skills/veas-qc-auditor/SKILL.md": ("veas-qc-auditor", ["TRANSITION_AUDIO", "40.0"]),
     }
     for rel_path, (expected_name, keywords) in checks.items():
@@ -61,5 +67,36 @@ def test_veas03_specialist_skills_updated():
         assert meta.get("name") == expected_name
         assert meta.get("disable-model-invocation") is True
         body = skill_path.read_text(encoding="utf-8")
+        for kw in keywords:
+            assert kw in body, f"Expected '{kw}' in {rel_path}"
+
+
+def test_veas06_luts_and_segmentation_packaging() -> None:
+    """VEAS-06 #2: Bundled Look 01 .cube LUTs, NOTICE, and pyproject.toml wheel/extras."""
+    import tomllib
+
+    luts_dir = REPO_ROOT / "veas" / "creative" / "luts"
+    assert (luts_dir / "Look01_TealOrange_Master_SLog3_65.cube").is_file()
+    assert (luts_dir / "Look01_TealOrange_Master_SLog3_33.cube").is_file()
+    assert (luts_dir / "NOTICE").is_file()
+
+    pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    artifacts = pyproject["tool"]["hatch"]["build"]["targets"]["wheel"]["artifacts"]
+    assert "veas/creative/luts/*.cube" in artifacts
+    assert "veas/creative/luts/NOTICE" in artifacts
+    seg_extra = pyproject["project"]["optional-dependencies"]["segmentation"]
+    assert any("rembg" in dep for dep in seg_extra)
+
+
+def test_veas06_specialist_skills_updated() -> None:
+    """VEAS-06 #13: Updated specialist skills document Look 01 presets & [segmentation]."""
+    checks = {
+        "skills/veas-colorist/SKILL.md": ["look01_slog3", "rgb48le", "tetrahedral"],
+        "skills/veas-overlay/SKILL.md": ["veas[segmentation]", "rembg", "bw_band"],
+        "skills/veas-production-master/SKILL.md": ["social_reel_punchy", "-8.0 LUFS"],
+        "skills/veas-transition-decider/SKILL.md": ["beat_sync_reel", "edit.json"],
+    }
+    for rel_path, keywords in checks.items():
+        body = (REPO_ROOT / rel_path).read_text(encoding="utf-8")
         for kw in keywords:
             assert kw in body, f"Expected '{kw}' in {rel_path}"

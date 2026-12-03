@@ -2,6 +2,7 @@
 
 import importlib
 import subprocess
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import numpy as np
@@ -41,8 +42,9 @@ class TestDetectShotBoundaries:
             (MagicMock(get_seconds=lambda: 4.0), MagicMock(get_seconds=lambda: 8.0)),
             (MagicMock(get_seconds=lambda: 8.0), MagicMock(get_seconds=lambda: 12.0)),
         ]
-        with patch.object(ra_mod, "scenedetect", mock_sd), patch.object(
-            ra_mod, "ContentDetector", MagicMock()
+        with (
+            patch.object(ra_mod, "scenedetect", mock_sd),
+            patch.object(ra_mod, "ContentDetector", MagicMock()),
         ):
             analyzer = ReferenceAnalyzer()
             boundaries = analyzer._detect_shot_boundaries("/tmp/test.mp4")
@@ -55,8 +57,9 @@ class TestDetectShotBoundaries:
     def test_empty_scenes_returns_single_full_boundary(self):
         mock_sd = MagicMock()
         mock_sd.detect.return_value = []
-        with patch.object(ra_mod, "scenedetect", mock_sd), patch.object(
-            ra_mod, "ContentDetector", MagicMock()
+        with (
+            patch.object(ra_mod, "scenedetect", mock_sd),
+            patch.object(ra_mod, "ContentDetector", MagicMock()),
         ):
             analyzer = ReferenceAnalyzer()
             boundaries = analyzer._detect_shot_boundaries("/tmp/test.mp4", duration_sec=30.0)
@@ -129,8 +132,11 @@ class TestAnalyzeAudio:
         mock_librosa.feature.zero_crossing_rate.return_value = np.array([[0.08]])
         mock_librosa.feature.rms.return_value = np.array([[0.2, 0.4, 0.6]])
 
-        with patch("veas.creative.reference_analyzer.subprocess.run", return_value=mock_proc) as mock_sub, patch.object(
-            ra_mod, "librosa", mock_librosa
+        with (
+            patch(
+                "veas.creative.reference_analyzer.subprocess.run", return_value=mock_proc
+            ) as mock_sub,
+            patch.object(ra_mod, "librosa", mock_librosa),
         ):
             analyzer = ReferenceAnalyzer()
             profile = analyzer._analyze_audio("/tmp/test.mp4")
@@ -191,9 +197,12 @@ class TestAnalyzeFullAndFallback:
         dummy_video.write_bytes(b"fake")
 
         mock_proc = MagicMock(returncode=0, stdout="10.0\n12.0\n", stderr="")
-        with patch("veas.creative.reference_analyzer.subprocess.run", return_value=mock_proc), patch.object(
-            ra_mod, "scenedetect", None
-        ), patch.object(ra_mod, "cv2", None), patch.object(ra_mod, "librosa", None):
+        with (
+            patch("veas.creative.reference_analyzer.subprocess.run", return_value=mock_proc),
+            patch.object(ra_mod, "scenedetect", None),
+            patch.object(ra_mod, "cv2", None),
+            patch.object(ra_mod, "librosa", None),
+        ):
             analyzer = ReferenceAnalyzer()
             result = analyzer.analyze(dummy_video)
 
@@ -209,7 +218,10 @@ class TestAnalyzeFullAndFallback:
             assert len(boundaries) == 1
             assert boundaries[0].end_sec == pytest.approx(45.0)
 
-            with patch("veas.creative.reference_analyzer.subprocess.run", return_value=MagicMock(returncode=0)):
+            with patch(
+                "veas.creative.reference_analyzer.subprocess.run",
+                return_value=MagicMock(returncode=0),
+            ):
                 audio = analyzer._analyze_audio("/tmp/x.mp4")
             assert audio.bpm == pytest.approx(120.0)
         importlib.reload(ra_mod)
@@ -220,3 +232,96 @@ class TestAnalyzeFullAndFallback:
     )
     def test_classify_cut_rhythm(self, avg_dur, expected):
         assert ReferenceAnalyzer._classify_cut_rhythm(avg_dur) == expected
+
+
+@pytest.mark.unit
+class TestReferenceAnalyzerTextExtraction:
+    """Tests #8 & #9: extract_text_style and extract_text_cutout."""
+
+    def test_extract_text_style_explicit_bbox_and_fallback(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from types import SimpleNamespace
+
+        from veas.creative import reference_analyzer as ra_mod
+
+        # Synthetic 200x100 BGR frame: dark background, bright yellow text band in lower third
+        frame = np.zeros((100, 200, 3), dtype=np.uint8)
+        frame[:, :] = (20, 20, 20)
+        frame[75:90, 30:170] = (0, 220, 255)  # BGR yellow
+
+        fake_cv2 = SimpleNamespace(
+            imread=lambda _p: frame,
+            cvtColor=lambda img, _c: img[:, :, 0],
+            Canny=lambda g, _a, _b: np.zeros_like(g),
+            getStructuringElement=lambda _t, _k: np.ones((3, 15), dtype=np.uint8),
+            MORPH_RECT=0,
+            COLOR_BGR2GRAY=6,
+            RETR_EXTERNAL=0,
+            CHAIN_APPROX_SIMPLE=2,
+            dilate=lambda e, _k, iterations=1: e,
+            findContours=lambda _d, _m, _a: ([], None),
+        )
+        monkeypatch.setattr(ra_mod, "cv2", fake_cv2)
+
+        ref_img = tmp_path / "ref.png"
+        ref_img.write_bytes(b"PNG")
+        analyzer = ReferenceAnalyzer()
+
+        # Explicit bbox
+        style_explicit = analyzer.extract_text_style(ref_img, bbox=(20, 70, 160, 25))
+        assert style_explicit.fill_hex.startswith("#")
+        assert style_explicit.pill_hex is not None
+        assert 0.0 <= style_explicit.relative_position[0] <= 1.0
+        assert 0.0 <= style_explicit.relative_position[1] <= 1.0
+
+        # Auto-ROI fallback when no contours found -> (0.1*W, 0.72*H, 0.8*W, 0.2*H)
+        style_fallback = analyzer.extract_text_style(ref_img, bbox=None)
+        assert abs(style_fallback.relative_position[0] - 0.5) < 0.05
+        assert abs(style_fallback.relative_position[1] - 0.82) < 0.05
+
+    def test_extract_text_style_contrast_guard(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from types import SimpleNamespace
+
+        from veas.creative import reference_analyzer as ra_mod
+
+        # Low-contrast grey-on-grey frame
+        frame = np.full((100, 200, 3), 120, dtype=np.uint8)
+        frame[75:90, 30:170] = (130, 130, 130)
+
+        fake_cv2 = SimpleNamespace(imread=lambda _p: frame)
+        monkeypatch.setattr(ra_mod, "cv2", fake_cv2)
+
+        ref_img = tmp_path / "low_contrast.png"
+        ref_img.write_bytes(b"PNG")
+        style = ReferenceAnalyzer().extract_text_style(ref_img, bbox=(20, 70, 160, 25))
+        assert style.stroke_width_px >= 2
+        assert style.stroke_hex in {"#000000", "#FFFFFF"}
+
+    def test_extract_text_cutout_writes_rgba_png(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from types import SimpleNamespace
+
+        from PIL import Image
+
+        from veas.creative import reference_analyzer as ra_mod
+
+        frame = np.zeros((100, 200, 3), dtype=np.uint8)
+        frame[:, :] = (10, 10, 10)
+        frame[40:60, 50:150] = (255, 255, 255)
+        monkeypatch.setattr(ra_mod, "cv2", SimpleNamespace(imread=lambda _p: frame))
+
+        ref_img = tmp_path / "ref_cutout.png"
+        ref_img.write_bytes(b"PNG")
+        out_png = tmp_path / "cutout.png"
+        result = ReferenceAnalyzer().extract_text_cutout(ref_img, out_png, bbox=(40, 30, 120, 40))
+        assert result == out_png
+        assert out_png.exists()
+        with Image.open(out_png) as img:
+            assert img.mode == "RGBA"
+            alpha = np.array(img)[:, :, 3]
+            assert np.any(alpha == 0)
+            assert np.any(alpha == 255)

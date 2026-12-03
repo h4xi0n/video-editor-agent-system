@@ -47,3 +47,5 @@ guidance in `NarrativeSection.narrative_purpose` fields.
 ### Pacing Integration
 Use `creative_director_ext.build_shot_rhythm_instruction(style_profile.pacing_map)` to
 generate the cut-rhythm instruction block and append it to the Treatment Summary output.
+
+See `references/learned_trends.md` for current learned visual/audio trends.

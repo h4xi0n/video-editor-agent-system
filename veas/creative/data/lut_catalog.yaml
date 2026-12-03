@@ -1,0 +1,77 @@
+# Curated Open-Source 3D LUT Catalog (VEAS-06)
+# All entries are vetted MIT or BSD-3-Clause open-source LUTs.
+# No .cube or .3dl binaries are bundled in the repository; LUTs are fetched
+# on-demand into .veas/luts/oss/ with traversal, header, and optional SHA-256 checks.
+#
+# Personal/non-redistributable packs (e.g. Juan Melara Kodak 2383, RocketStock,
+# IWLTBAP) must NEVER be added here; place them manually in .veas/luts/personal/.
+
+luts:
+  # ---------------------------------------------------------------------------
+  # Film Stock Emulation (MIT — YahiaAngelo/Film-Luts)
+  # ---------------------------------------------------------------------------
+  - name: "Kodak Portra 400"
+    category: "film_stock"
+    license: "MIT"
+    license_tier: "OSS"
+    filename: "kodak_portra_400.cube"
+    lut_size: 33
+    source_repo: "YahiaAngelo/Film-Luts"
+    description: "Warm, natural skin-tone film stock emulation (Portra 400)."
+    download_url: "https://raw.githubusercontent.com/YahiaAngelo/Film-Luts/main/luts/kodak/Kodak%20Portra%20400.cube"
+
+  - name: "Kodak Ektar 100"
+    category: "film_stock"
+    license: "MIT"
+    license_tier: "OSS"
+    filename: "kodak_ektar_100.cube"
+    lut_size: 33
+    source_repo: "YahiaAngelo/Film-Luts"
+    description: "Vibrant, high-saturation daylight film stock emulation (Ektar 100)."
+    download_url: "https://raw.githubusercontent.com/YahiaAngelo/Film-Luts/main/luts/kodak/Kodak%20Ektar%20100.cube"
+
+  - name: "Cinestill 800T"
+    category: "film_stock"
+    license: "MIT"
+    license_tier: "OSS"
+    filename: "cinestill_800t.cube"
+    lut_size: 33
+    source_repo: "YahiaAngelo/Film-Luts"
+    description: "Tungsten-balanced night cinema film stock look (Cinestill 800T)."
+    download_url: "https://raw.githubusercontent.com/YahiaAngelo/Film-Luts/main/luts/cinestill/Cinestill%20800T.cube"
+
+  - name: "Fuji Superia 400"
+    category: "film_stock"
+    license: "MIT"
+    license_tier: "OSS"
+    filename: "fuji_superia_400.cube"
+    lut_size: 33
+    source_repo: "YahiaAngelo/Film-Luts"
+    description: "Cool-green shadow tint consumer film stock look (Superia 400)."
+    download_url: "https://raw.githubusercontent.com/YahiaAngelo/Film-Luts/main/luts/fujifilm/Fuji%20Superia%20400.cube"
+
+  # ---------------------------------------------------------------------------
+  # Filmic Tone Mapping (MIT — sobotka/AgX)
+  # ---------------------------------------------------------------------------
+  - name: "AgX Filmic Base"
+    category: "filmic_tone"
+    license: "MIT"
+    license_tier: "OSS"
+    filename: "agx_filmic_base.cube"
+    lut_size: 33
+    source_repo: "sobotka/AgX"
+    description: "Modern filmic highlight roll-off and desaturation curve (AgX)."
+    download_url: "https://raw.githubusercontent.com/sobotka/AgX/main/LUTs/AgX_Base_sRGB.cube"
+
+  # ---------------------------------------------------------------------------
+  # Log-to-Rec.709 Technical Transforms (BSD-3-Clause — OpenColorIO-Config-ACES)
+  # ---------------------------------------------------------------------------
+  - name: "ACES Rec709 Output"
+    category: "log_to_rec709"
+    license: "BSD-3-Clause"
+    license_tier: "OSS"
+    filename: "aces_rec709_output.cube"
+    lut_size: 33
+    source_repo: "AcademySoftwareFoundation/OpenColorIO-Config-ACES"
+    description: "ACES to Rec.709 / BT.1886 reference output transform."
+    download_url: "https://raw.githubusercontent.com/AcademySoftwareFoundation/OpenColorIO-Config-ACES/main/cg/luts/ACES_to_Rec709.cube"

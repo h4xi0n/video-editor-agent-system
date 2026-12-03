@@ -7,6 +7,7 @@ from typing import Dict, List, Literal, Optional, Sequence
 
 from veas.models.creative import (
     EditorialMode,
+    EditorialProfile,
     FlareSpec,
     TransitionBackend,
     TransitionDirective,
@@ -145,6 +146,20 @@ TRANSITION_PRESETS: Dict[TransitionPresetName, TransitionPreset] = {
         audio_curve="tri",
         description="Diagonal top-left wipe transition",
     ),
+    "strip_transition": TransitionPreset(
+        name="strip_transition",
+        xfade_name="vertopen",
+        default_duration_sec=0.65,
+        audio_curve="qsin",
+        description="Beat-synced creeping top/bottom strip bars with vertical smear",
+    ),
+    "wheel_portal": TransitionPreset(
+        name="wheel_portal",
+        xfade_name="zoomin",
+        default_duration_sec=0.70,
+        audio_curve="esin",
+        description="Radial-blurred zoom through circular tyre/wheel portal",
+    ),
 }
 
 
@@ -163,6 +178,7 @@ class TransitionsEngine:
         *,
         enabled: bool = False,
         editorial_mode: EditorialMode = "uniform",
+        editorial_profile: EditorialProfile = "default",
         backend: TransitionBackend | Literal["auto"] = "auto",
         preset: TransitionPresetName = "dissolve",
         duration_sec: Optional[float] = None,
@@ -183,6 +199,13 @@ class TransitionsEngine:
         receives a `TransitionSfxSpec` with a preset-appropriate `peak_offset_sec`.
         When `preset == "flare_leak"`, a `FlareSpec` is attached as well.
         """
+        if editorial_profile == "beat_sync_reel":
+            from veas.creative.transition_decider import BEAT_SYNC_REEL_FORBIDDEN_PRESETS
+
+            if preset in BEAT_SYNC_REEL_FORBIDDEN_PRESETS:
+                raise ValueError(
+                    f"Transition preset '{preset}' is forbidden under editorial_profile='beat_sync_reel'"
+                )
         if editorial_mode == "auto":
             from veas.creative.transition_decider import TransitionDecider
 
@@ -190,6 +213,7 @@ class TransitionsEngine:
                 segments,
                 enabled=enabled,
                 editorial_mode="auto",
+                editorial_profile=editorial_profile,
                 beat_times=beat_times,
                 snap_tolerance_sec=snap_tolerance_sec,
                 backend=backend,
@@ -330,7 +354,57 @@ class TransitionsEngine:
                 "st(0,P*P*(3-2*P));"
                 "if(lt(X,W*(1-ld(0))),a0(min(W-1,X+W*ld(0)),Y),b0(max(0,X-W*(1-ld(0))),Y))"
             )
+        if preset == "strip_transition":
+            # Top/bottom bars snap in (17% -> 30%) and close in ~2 frames
+            return "st(0,0.17+0.33*P*P*(3-2*P));if(lt(Y,H*ld(0))+gt(Y,H*(1-ld(0))),B,A)"
+        if preset == "wheel_portal":
+            # Circular portal zoom-through centered on frame
+            return (
+                "st(0,hypot(X-W/2,Y-H/2)/(hypot(W/2,H/2)+1e-5));"
+                "st(1,clip((P-ld(0)*0.7)/0.3,0,1));"
+                "lerp(A,B,ld(1)*ld(1)*(3-2*ld(1)))"
+            )
         return None
+
+    @staticmethod
+    def build_strip_transition_filter(
+        left_label: str,
+        right_label: str,
+        out_label: str,
+        duration_sec: float = 0.65,
+        offset_sec: float = 0.0,
+    ) -> str:
+        """Build a beat-synced strip_transition xfade filter with creeping top/bottom bars."""
+        expr = "st(0,0.17+0.33*P*P*(3-2*P));if(lt(Y,H*ld(0))+gt(Y,H*(1-ld(0))),B,A)"
+        return (
+            f"[{left_label.strip('[]')}][{right_label.strip('[]')}]"
+            f"xfade=transition=custom:duration={duration_sec:.3f}:offset={offset_sec:.3f}:expr='{expr}'"
+            f"[{out_label.strip('[]')}]"
+        )
+
+    @staticmethod
+    def build_wheel_portal_filter(
+        left_label: str,
+        right_label: str,
+        out_label: str,
+        center_x: float = 0.5,
+        center_y: float = 0.5,
+        duration_sec: float = 0.70,
+        offset_sec: float = 0.0,
+    ) -> str:
+        """Build a wheel_portal xfade filter centered on normalized tyre coordinates (cx, cy)."""
+        cx = max(0.0, min(1.0, center_x))
+        cy = max(0.0, min(1.0, center_y))
+        expr = (
+            f"st(0,hypot(X-W*{cx:.3f},Y-H*{cy:.3f})/(hypot(W/2,H/2)+1e-5));"
+            "st(1,clip((P-ld(0)*0.7)/0.3,0,1));"
+            "lerp(A,B,ld(1)*ld(1)*(3-2*ld(1)))"
+        )
+        return (
+            f"[{left_label.strip('[]')}][{right_label.strip('[]')}]"
+            f"xfade=transition=custom:duration={duration_sec:.3f}:offset={offset_sec:.3f}:expr='{expr}'"
+            f"[{out_label.strip('[]')}]"
+        )
 
     def build_xfade_filter(
         self,

@@ -20,3 +20,8 @@ Specialist creative intelligence agent for detecting cinematic slow-motion momen
 - Never apply `ExecutionMode.STREAM_COPY` to any segment with `speed_factor != 1.0` or `slowmo_interpolation == "minterpolate"`.
 - Always chain `atempo` stages within `[0.5, 2.0]` (e.g., `0.25x -> atempo=0.50,atempo=0.50`).
 - Report completion with `DONE`.
+
+
+## Look 01 Cadence & Cubic Speed Ramps
+- `probe_extended_metadata()` & `detect_30p_in_60p()` flag 30p-doubled-into-60p clips so slow-mo uses unique frames / `minterpolate` below `0.5x`.
+- `build_cubic_speed_ramp()` & `compute_cubic_frame_map()` provide cubic ease-in/ease-out speed ramps down to `0.25-0.3x`.

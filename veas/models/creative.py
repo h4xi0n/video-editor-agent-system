@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime
+from enum import Enum
 from pathlib import Path
 from typing import Dict, List, Literal, Optional, Tuple, Union
 
+import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
 
 _HEX_COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
@@ -446,6 +449,8 @@ class MusicStructure(BaseModel):
     energy_envelope: List[float] = Field(default_factory=list)
     zones: List[MusicZone] = Field(..., min_length=1)
     drop_timestamp_sec: float = Field(..., ge=0.0)
+    intro_skip_sec: float = Field(default=0.0, ge=0.0)
+    dip_timestamp_sec: Optional[float] = Field(default=None, ge=0.0)
 
     @field_validator("beat_times")
     @classmethod
@@ -508,6 +513,8 @@ TransitionBackend = Literal["ffmpeg_xfade", "ffmpeg_custom", "moderngl_glsl", "o
 
 EditorialMode = Literal["auto", "uniform"]
 
+EditorialProfile = Literal["default", "beat_sync_reel"]
+
 TransitionPresetName = Literal[
     "dissolve",
     "smoothleft",
@@ -527,6 +534,8 @@ TransitionPresetName = Literal[
     "hblur",
     "pixelize",
     "diag_wipe",
+    "strip_transition",
+    "wheel_portal",
 ]
 
 TransitionSfxPresetName = Literal[
@@ -864,7 +873,7 @@ class PhotoPlan(BaseModel):
         return self
 
 
-OverlayType = Literal["pip", "watermark", "lower_third", "blend_fx"]
+OverlayType = Literal["pip", "watermark", "lower_third", "blend_fx", "cutout_ride_in", "bw_band"]
 
 OverlayPosition = Literal[
     "top_left",
@@ -876,6 +885,102 @@ OverlayPosition = Literal[
 ]
 
 OverlayBlendMode = Literal["screen", "overlay", "lighten", "add", "multiply"]
+
+
+class FontLicenseTier(str, Enum):
+    """License classification for resolved font assets."""
+
+    OSS = "OSS"
+    PERSONAL_USE_ONLY = "PERSONAL_USE_ONLY"
+
+
+ScriptCode = Literal["ml", "hi", "en", "multi"]
+FontClass = Literal["sans", "serif", "display", "handwritten"]
+
+
+class FontCatalogEntry(BaseModel):
+    """Metadata and optional local/remote location for a curated or personal-use font."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    family: str = Field(min_length=1)
+    scripts: List[ScriptCode] = Field(min_length=1)
+    license: str = Field(min_length=1)
+    license_tier: FontLicenseTier = FontLicenseTier.OSS
+    font_class: FontClass = "sans"
+    filename: str = Field(min_length=1)
+    download_url: Optional[str] = None
+    sha256: Optional[str] = None
+    local_path: Optional[Path] = None
+
+
+class LutLicenseTier(str, Enum):
+    """License classification for resolved 3D LUT assets."""
+
+    OSS = "OSS"
+    PERSONAL_USE_ONLY = "PERSONAL_USE_ONLY"
+
+
+LutCategory = Literal["film_stock", "filmic_tone", "log_to_rec709", "mood", "personal"]
+
+
+class LutCatalogEntry(BaseModel):
+    """Metadata and optional local/remote location for a curated or personal-use 3D LUT."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    name: str = Field(min_length=1)
+    category: LutCategory = "film_stock"
+    license: str = Field(min_length=1)
+    license_tier: LutLicenseTier = LutLicenseTier.OSS
+    filename: str = Field(min_length=1)
+    lut_size: int = Field(default=33, ge=2, le=256)
+    download_url: Optional[str] = None
+    sha256: Optional[str] = None
+    local_path: Optional[Path] = None
+    source_repo: Optional[str] = None
+    description: Optional[str] = None
+
+
+class TextStyleProfile(BaseModel):
+    """Visual styling parameters for complex-script RGBA PNG text rendering."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    fill_hex: str = Field(default="#FFFFFF")
+    gradient_end_hex: Optional[str] = Field(default=None)
+    stroke_hex: Optional[str] = Field(default="#000000")
+    stroke_width_px: int = Field(default=2, ge=0, le=32)
+    shadow_hex: Optional[str] = Field(default="#000000")
+    shadow_offset: Tuple[int, int] = Field(default=(2, 2))
+    shadow_blur_px: int = Field(default=4, ge=0, le=32)
+    pill_hex: Optional[str] = Field(default=None)
+    pill_opacity: float = Field(default=0.75, ge=0.0, le=1.0)
+    pill_radius_px: int = Field(default=12, ge=0, le=64)
+    pill_padding_px: Tuple[int, int] = Field(default=(24, 12))
+    font_size_px: int = Field(default=48, gt=0, le=400)
+    font_class: FontClass = "sans"
+    relative_position: Tuple[float, float] = Field(default=(0.5, 0.82))
+
+    @field_validator("fill_hex")
+    @classmethod
+    def validate_fill_hex(cls, v: str) -> str:
+        return _validate_hex_color(v)
+
+    @field_validator("gradient_end_hex", "stroke_hex", "shadow_hex", "pill_hex")
+    @classmethod
+    def validate_optional_hex(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        return _validate_hex_color(v)
+
+    @field_validator("relative_position")
+    @classmethod
+    def validate_relative_position(cls, v: Tuple[float, float]) -> Tuple[float, float]:
+        x, y = v
+        if not (0.0 <= x <= 1.0 and 0.0 <= y <= 1.0):
+            raise ValueError(f"relative_position coordinates must be in [0.0, 1.0], got {v}")
+        return v
 
 
 class OverlayDirective(BaseModel):
@@ -901,6 +1006,11 @@ class OverlayDirective(BaseModel):
     text: Optional[str] = None
     subtitle_text: Optional[str] = None
     font_path: Optional[str] = None
+    font_family: Optional[str] = None
+    script: Optional[ScriptCode] = None
+    style_profile: Optional[TextStyleProfile] = None
+    render_as_png: bool = False
+    license_warning: Optional[str] = None
     z_index: int = Field(default=0, ge=0)
 
     @model_validator(mode="after")
@@ -936,6 +1046,7 @@ class OverlayPlan(BaseModel):
 
 MasteringPresetName = Literal[
     "social_1080p",
+    "social_reel_punchy",
     "web_4k",
     "cinema_master",
     "prores_hq",
@@ -956,6 +1067,9 @@ class MasteringPreset(BaseModel):
     profile_v: Optional[str] = None
     level_v: Optional[str] = None
     prores_profile: Optional[int] = Field(default=None, ge=0, le=5)
+    maxrate_bps: Optional[int] = Field(default=None, gt=0)
+    bufsize_bps: Optional[int] = Field(default=None, gt=0)
+    target_fps: Optional[float] = Field(default=None, gt=0.0)
     audio_codec: str = Field(min_length=1)
     audio_bitrate: Optional[str] = None
     audio_sample_rate: int = Field(default=48000, gt=0)
@@ -998,3 +1112,246 @@ class ProductionMasterPlan(BaseModel):
     ffmpeg_encode_args: List[str] = Field(default_factory=list)
     audit_checks: List[ProductionAuditCheck] = Field(default_factory=list)
     passed: bool = True
+
+
+# ---------------------------------------------------------------------------
+# VEAS-05: Creative Trend & Style Memory
+# ---------------------------------------------------------------------------
+
+
+class StyleFeatureVector(BaseModel):
+    """Normalized feature representation of a creative style observation or centroid."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    avg_shot_duration_sec: float = Field(..., gt=0.0)
+    bpm: float = Field(..., gt=0.0, le=400.0)
+    spectral_centroid_mean: float = Field(..., ge=0.0)
+    motion_mean: float = Field(..., ge=0.0)
+    saturation_mean: float = Field(..., ge=0.0, le=1.0)
+    brightness_mean: float = Field(..., ge=0.0, le=1.0)
+    lab_mean_a: float
+    lab_mean_b: float
+    contrast_scale: float = Field(default=1.0, ge=0.0)
+    cut_rhythm_class: Literal["slow", "moderate", "fast", "music-video"]
+    motion_class: Literal["static", "gentle", "dynamic", "frantic"]
+    mood: str
+
+    def to_normalized_array(self) -> np.ndarray:
+        """Return a 10-element float64 array normalized and clamped to [0.0, 1.0]."""
+        avg_shot_duration_norm = float(
+            np.clip((self.avg_shot_duration_sec - 0.25) / (20.0 - 0.25), 0.0, 1.0)
+        )
+        bpm_norm = float(np.clip((self.bpm - 40.0) / (220.0 - 40.0), 0.0, 1.0))
+        spectral_centroid_norm = float(np.clip(self.spectral_centroid_mean / 8000.0, 0.0, 1.0))
+        motion_mean_norm = float(np.clip(self.motion_mean / 25.0, 0.0, 1.0))
+        saturation_norm = float(np.clip(self.saturation_mean, 0.0, 1.0))
+        brightness_norm = float(np.clip(self.brightness_mean, 0.0, 1.0))
+        lab_a_norm = float(np.clip((self.lab_mean_a + 128.0) / 255.0, 0.0, 1.0))
+        lab_b_norm = float(np.clip((self.lab_mean_b + 128.0) / 255.0, 0.0, 1.0))
+        pacing_density = float(
+            np.clip((1.0 / max(self.avg_shot_duration_sec, 0.25)) / 4.0, 0.0, 1.0)
+        )
+        contrast_norm = float(np.clip((self.contrast_scale - 0.5) / (2.0 - 0.5), 0.0, 1.0))
+        return np.array(
+            [
+                avg_shot_duration_norm,
+                bpm_norm,
+                spectral_centroid_norm,
+                motion_mean_norm,
+                saturation_norm,
+                brightness_norm,
+                lab_a_norm,
+                lab_b_norm,
+                pacing_density,
+                contrast_norm,
+            ],
+            dtype=np.float64,
+        )
+
+
+class StyleObservation(BaseModel):
+    """Single immutable style observation appended to the observations.jsonl ledger."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    schema_version: str = "1.0"
+    observation_id: str
+    idempotency_key: str
+    timestamp: datetime
+    source_type: Literal["reference", "completed_edit"]
+    task_id: Optional[str] = None
+    source_label: str
+    features: StyleFeatureVector
+    color_grade: Optional[ColorGradeProfile] = None
+    subtitle_style: Optional[SubtitleStyleProfile] = None
+    qc_status: Optional[Literal["PASS", "WARNING", "FAIL"]] = None
+    feedback_score: Optional[float] = Field(default=None, ge=-1.0, le=1.0)
+    weight: float = Field(..., ge=0.0, le=2.0)
+    tags: List[str] = Field(default_factory=list)
+
+
+class TrendDelta(BaseModel):
+    """Temporal drift between recent observations and the overall baseline."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    window_size: int = Field(..., ge=1)
+    avg_shot_duration_delta_sec: float
+    bpm_delta: float
+    saturation_delta: float
+    brightness_delta: float
+    motion_delta: float
+    summary: str
+
+
+class StyleArchetype(BaseModel):
+    """Discovered style cluster centroid with representative grade and subtitle profiles."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    archetype_id: str
+    label: str
+    sample_count: int = Field(..., ge=1)
+    centroid_features: StyleFeatureVector
+    color_grade: ColorGradeProfile
+    subtitle_style: SubtitleStyleProfile
+    confidence: float = Field(..., ge=0.0, le=1.0)
+
+
+class CreativeTrendProfile(BaseModel):
+    """Aggregated style memory snapshot persisted to style_memory.json."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    schema_version: str = "1.0"
+    updated_at: datetime
+    total_observations: int = Field(..., ge=0)
+    positive_observations: int = Field(..., ge=0)
+    ema_alpha: float = Field(default=0.25, gt=0.0, le=1.0)
+    global_centroid: StyleFeatureVector
+    recommended_color_grade: ColorGradeProfile
+    recommended_subtitle_style: SubtitleStyleProfile
+    trend_delta: Optional[TrendDelta] = None
+    archetypes: List[StyleArchetype] = Field(default_factory=list)
+    tag_centroids: Dict[str, StyleFeatureVector] = Field(default_factory=dict)
+
+
+# ---------------------------------------------------------------------------
+# VEAS-06: Look 01 Beat-Sync Reel Edit Plan (edit.json)
+# ---------------------------------------------------------------------------
+
+
+class Look01SegmentSpec(BaseModel):
+    """Single timeline segment entry persisted in a Look 01 edit.json plan."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    segment_id: str = Field(min_length=1)
+    source_clip: str = Field(min_length=1)
+    in_point_sec: float = Field(..., ge=0.0)
+    out_point_sec: float = Field(..., gt=0.0)
+    speed_curve: Union[float, List[float], str] = 1.0
+    transition: Optional[str] = None
+    effects: List[str] = Field(default_factory=list)
+    sfx_cue: Optional[str] = None
+    is_bw_band: bool = False
+    is_end_ramp: bool = False
+
+    @model_validator(mode="after")
+    def validate_segment_bounds(self) -> Look01SegmentSpec:
+        if self.out_point_sec <= self.in_point_sec:
+            raise ValueError(
+                f"out_point_sec ({self.out_point_sec}) must be strictly greater than "
+                f"in_point_sec ({self.in_point_sec})"
+            )
+        return self
+
+
+class Look01EditPlan(BaseModel):
+    """Pre-render timeline plan persisted to edit.json alongside _edit_vN.mp4."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    project_name: str = Field(default="look01_reel", min_length=1)
+    version: int = Field(default=1, ge=1)
+    editorial_profile: EditorialProfile = "beat_sync_reel"
+    target_width: int = Field(default=1080, gt=0)
+    target_height: int = Field(default=1920, gt=0)
+    target_fps: float = Field(default=30.0, gt=0.0)
+    music_path: Optional[str] = None
+    music_start_sec: float = Field(default=0.0, ge=0.0)
+    segments: List[Look01SegmentSpec] = Field(min_length=1)
+    notes: str = ""
+
+    @model_validator(mode="after")
+    def validate_even_dimensions(self) -> Look01EditPlan:
+        if self.target_width % 2 != 0 or self.target_height % 2 != 0:
+            raise ValueError("target_width and target_height must be even for yuv420p encoding")
+        return self
+
+
+# ---------------------------------------------------------------------------
+# VEAS-07: Trending Audio Discovery & Auto-Updating Trend Skills
+# ---------------------------------------------------------------------------
+
+AudioLicenseTier = Literal["cc0_pdm", "commercial_reference_only", "user_provided"]
+
+AudioProviderName = Literal["cache", "instagrapi", "ytmusic_ytdlp", "ytdlp_url", "openverse"]
+
+
+class AudioDiscoveryRequest(BaseModel):
+    """Configuration for tiered trending audio discovery and local caching."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    query: str = Field(min_length=1)
+    cc0_only: bool = False
+    allow_instagram_api: bool = False
+    cookies_from_browser: Optional[str] = None
+    cache_dir: Optional[Path] = None
+    ttl_hours: float = Field(default=168.0, gt=0.0)
+
+
+class AudioCandidate(BaseModel):
+    """Normalized candidate track returned by a discovery provider."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    track_id: str = Field(min_length=1)
+    title: str = Field(min_length=1)
+    artist: Optional[str] = None
+    provider: AudioProviderName
+    source_url: Optional[str] = None
+    duration_sec: Optional[float] = Field(default=None, ge=0.0)
+    license_tier: AudioLicenseTier = "commercial_reference_only"
+
+
+class AudioAcquisitionResult(BaseModel):
+    """Validated local audio file acquired from cache or tiered discovery providers."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    query: str = Field(min_length=1)
+    provider: AudioProviderName
+    track_id: str = Field(min_length=1)
+    title: str = Field(min_length=1)
+    artist: Optional[str] = None
+    local_path: Path
+    duration_sec: float = Field(..., gt=0.0)
+    sample_rate_hz: Optional[int] = Field(default=None, gt=0)
+    cache_hit: bool = False
+    license_tier: AudioLicenseTier
+    license_warning: Optional[str] = None
+    source_url: Optional[str] = None
+
+
+class SkillTrendUpdateResult(BaseModel):
+    """Result of exporting sanitized learned trends to skill reference sidecars."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    updated: bool
+    positive_observations: int = Field(..., ge=0)
+    written_paths: List[Path] = Field(default_factory=list)
+    skipped_reason: Optional[str] = None

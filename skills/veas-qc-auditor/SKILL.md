@@ -36,3 +36,8 @@ description: Tier 5 Quality Control Quartet orchestrator and broadcast complianc
 
 DONE
 ```
+
+
+## Look 01 Visual QA & Profile-Aware Loudness
+- `audit_loudness(..., preset_name="social_reel_punchy")` validates against the active mastering preset's LUFS/dBTP targets (`-8.0 LUFS` / `-1.0 dBTP`).
+- `build_contact_sheet_command()` (`fps=3` pre-edit, `fps=4` post-edit) and `build_comparison_still_command()` support visual inspection; `veas look01-reel` persists `edit.json` and non-destructive `_edit_vN.mp4` versions.

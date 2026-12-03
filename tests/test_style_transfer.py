@@ -7,7 +7,9 @@ from veas.creative.style_transfer import StyleTransfer
 from veas.models.creative import (
     AudioProfile,
     ColorGradeProfile,
+    CreativeTrendProfile,
     DominantPalette,
+    StyleFeatureVector,
     SubtitleStyleProfile,
 )
 
@@ -101,3 +103,149 @@ class TestHistogramMatch:
         matched = StyleTransfer.apply_histogram_match_lut(ref, tgt)
         assert matched.shape == tgt.shape
         assert matched.dtype == np.uint8
+
+
+def _make_trend_profile() -> CreativeTrendProfile:
+    from datetime import datetime, timezone
+
+    from veas.models.creative import StyleArchetype
+
+    fv = StyleFeatureVector(
+        avg_shot_duration_sec=5.0,
+        bpm=90.0,
+        spectral_centroid_mean=1500.0,
+        motion_mean=2.0,
+        saturation_mean=0.3,
+        brightness_mean=0.4,
+        lab_mean_a=-10.0,
+        lab_mean_b=-10.0,
+        contrast_scale=1.4,
+        cut_rhythm_class="moderate",
+        motion_class="gentle",
+        mood="cool-blue",
+    )
+    tag_fv = StyleFeatureVector(
+        avg_shot_duration_sec=1.5,
+        bpm=140.0,
+        spectral_centroid_mean=3500.0,
+        motion_mean=10.0,
+        saturation_mean=0.9,
+        brightness_mean=0.7,
+        lab_mean_a=15.0,
+        lab_mean_b=15.0,
+        contrast_scale=1.2,
+        cut_rhythm_class="music-video",
+        motion_class="dynamic",
+        mood="vibrant-pop",
+    )
+    cg = StyleTransfer.MOOD_PROFILES["cool-blue"]
+    sub = SubtitleStyleProfile(
+        animation="fade",
+        font_size_scale=0.8,
+        color_hex="#AABBCC",
+        outline_weight=1.0,
+        timing_lead_frames=0,
+    )
+    arch_cg = StyleTransfer.MOOD_PROFILES["neon-noir"]
+    arch = StyleArchetype(
+        archetype_id="arch-neon",
+        label="Neon",
+        sample_count=4,
+        centroid_features=fv,
+        color_grade=arch_cg,
+        subtitle_style=sub,
+        confidence=0.8,
+    )
+    return CreativeTrendProfile(
+        updated_at=datetime.now(timezone.utc),
+        total_observations=4,
+        positive_observations=4,
+        global_centroid=fv,
+        recommended_color_grade=cg,
+        recommended_subtitle_style=sub,
+        archetypes=[arch],
+        tag_centroids={"hype": tag_fv},
+    )
+
+
+class TestTrendBlending:
+    def test_baseline_identical_when_trend_none_or_zero(self, fixture_reference_analysis):
+        """VEAS-05 #10: trend_profile=None or weight<=0.0 matches baseline identically."""
+        st = StyleTransfer()
+        base_c, base_s = st.derive_style(fixture_reference_analysis)
+        none_c, none_s = st.derive_style(fixture_reference_analysis, trend_profile=None)
+        zero_c, zero_s = st.derive_style(
+            fixture_reference_analysis, trend_profile=_make_trend_profile(), trend_blend_weight=0.0
+        )
+        assert (none_c, none_s) == (base_c, base_s)
+        assert (zero_c, zero_s) == (base_c, base_s)
+
+    def test_blend_continuous_and_discrete_tie_break(self, fixture_reference_analysis):
+        """VEAS-05 #11: Continuous interpolation and discrete tie-break at weight=0.5 vs >0.5."""
+        st = StyleTransfer()
+        trend = _make_trend_profile()
+        ref_c, ref_s = st.derive_style(fixture_reference_analysis)
+
+        # w=0.5 keeps reference discrete fields
+        c_half, s_half = st.derive_style(
+            fixture_reference_analysis, trend_profile=trend, trend_blend_weight=0.5
+        )
+        assert c_half.mood == ref_c.mood
+        assert s_half.animation == ref_s.animation
+        assert c_half.saturation_scale == pytest.approx(
+            0.5 * ref_c.saturation_scale + 0.5 * trend.recommended_color_grade.saturation_scale
+        )
+
+        # w=0.51 switches discrete fields to trend
+        c_over, s_over = st.derive_style(
+            fixture_reference_analysis, trend_profile=trend, trend_blend_weight=0.51
+        )
+        assert c_over.mood == trend.recommended_color_grade.mood
+        assert s_over.animation == trend.recommended_subtitle_style.animation
+
+        # tag override
+        c_tag, _ = st.derive_style(
+            fixture_reference_analysis, trend_profile=trend, trend_blend_weight=0.8, tag="hype"
+        )
+        assert c_tag.mood == "vibrant-pop"
+
+    def test_derive_from_trend_modes(self):
+        """VEAS-05 #12: derive_from_trend default, archetype_id, tag, and unknown fallback."""
+        st = StyleTransfer()
+        trend = _make_trend_profile()
+
+        c_def, _ = st.derive_from_trend(trend)
+        assert c_def == trend.recommended_color_grade
+
+        c_arch, _ = st.derive_from_trend(trend, archetype_id="arch-neon")
+        assert c_arch.mood == "neon-noir"
+
+        c_tag, _ = st.derive_from_trend(trend, tag="hype")
+        assert c_tag.mood == "vibrant-pop"
+
+        c_unk, _ = st.derive_from_trend(trend, archetype_id="missing")
+        assert c_unk == trend.recommended_color_grade
+
+    def test_blend_target_shot_duration(self):
+        """VEAS-05 #13: blend_target_shot_duration with None, global, and tag centroid."""
+        st = StyleTransfer()
+        trend = _make_trend_profile()
+
+        assert st.blend_target_shot_duration(2.0, trend_profile=None) == pytest.approx(2.0)
+        assert st.blend_target_shot_duration(
+            2.0, trend_profile=trend, trend_blend_weight=0.5
+        ) == pytest.approx(3.5)
+        assert st.blend_target_shot_duration(
+            2.0, trend_profile=trend, trend_blend_weight=0.5, tag="hype"
+        ) == pytest.approx(1.75)
+
+    def test_resolve_mood_lut_all_profiles(self, tmp_path):
+        """VEAS-06 #13: All 8 MOOD_PROFILES resolve to real .cube files in tmp_path."""
+        st = StyleTransfer()
+        luts_root = tmp_path / "luts"
+        for mood_key in st.MOOD_PROFILES:
+            cube_path, warning = st.resolve_mood_lut(mood_key, luts_root=luts_root)
+            assert cube_path.exists()
+            assert cube_path.suffix == ".cube"
+            assert "LUT_3D_SIZE 33" in cube_path.read_text(encoding="utf-8")
+            assert warning is None

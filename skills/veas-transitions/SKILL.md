@@ -24,3 +24,9 @@ Specialist agent for planning and compiling strictly opt-in cinematic video (`xf
 - **Strict Opt-In Gate:** Never inject transitions unless explicitly requested (`enabled=True`, `--enabled`, or `HandoffBrief.cinematic_transitions=True`). When disabled, emit an empty `TransitionPlan` and preserve standard `concat`.
 - Never allow `ExecutionMode.STREAM_COPY` when `transition_plan.enabled` contains `j_cut`, `l_cut`, or `transition` directives (`hard_cut`-only plans remain `STREAM_COPY`-eligible).
 - Report completion with `DONE`.
+
+
+## Look 01 Reel Transitions (`strip_transition`, `wheel_portal`)
+- `strip_transition`: creeping top/bottom bars (`build_strip_transition_filter`).
+- `wheel_portal`: radial-blurred zoom through a tracked tyre/wheel center (`build_wheel_portal_filter`).
+- Respects `editorial_profile="beat_sync_reel"` constraints.

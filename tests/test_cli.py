@@ -552,3 +552,582 @@ def test_veas_decide_transitions_and_plan_transitions_editorial_cli(monkeypatch,
     planned_auto = json.loads(res_plan_auto.output)
     assert planned_auto["editorial_mode"] == "auto"
     assert planned_auto["directives"][0]["edit_type"] == "hard_cut"
+
+
+def _make_cli_reference(video_path: Path):
+    from veas.models.creative import (
+        AudioProfile,
+        DominantPalette,
+        MotionProfile,
+        ReferenceAnalysis,
+        ShotBoundary,
+    )
+
+    palette = DominantPalette(
+        hex_colors=["#FFAA00"],
+        lab_centroids=[[60.0, 12.0, 20.0]],
+        saturation_mean=0.65,
+        brightness_mean=0.65,
+    )
+    return ReferenceAnalysis(
+        source_path=str(video_path.resolve()),
+        duration_sec=4.0,
+        shot_boundaries=[
+            ShotBoundary(start_sec=0.0, end_sec=2.0, duration_sec=2.0, dominant_palette=palette),
+            ShotBoundary(start_sec=2.0, end_sec=4.0, duration_sec=2.0, dominant_palette=palette),
+        ],
+        audio=AudioProfile(
+            bpm=124.0,
+            beat_times=[0.5, 1.0, 1.5],
+            spectral_centroid_mean=2400.0,
+            zcr_mean=0.05,
+            energy_envelope=[0.5, 0.6],
+            tempo_stability=0.04,
+        ),
+        motion=MotionProfile(mean_magnitude=4.5, peak_magnitude=7.0, motion_class="gentle"),
+        palette=palette,
+        avg_shot_duration_sec=2.0,
+        cut_rhythm_class="fast",
+    )
+
+
+def test_analyze_reference_trends_cli(monkeypatch, tmp_path):
+    """VEAS-05 #16: analyze-reference --learn/--no-learn, --tags, and --global sanitization."""
+    monkeypatch.chdir(tmp_path)
+    global_dir = tmp_path / "global_creative"
+    monkeypatch.setattr(
+        "veas.creative.trend_learner.TrendLearner.global_store_dir",
+        classmethod(lambda cls: global_dir),
+    )
+
+    video = tmp_path / "secret_dir" / "sample_ref.mp4"
+    video.parent.mkdir(parents=True, exist_ok=True)
+    video.write_bytes(b"fake")
+
+    monkeypatch.setattr(
+        "veas.creative.reference_analyzer.ReferenceAnalyzer.analyze",
+        lambda self, p: _make_cli_reference(Path(p)),
+    )
+
+    runner = CliRunner()
+    # --no-learn writes nothing to .veas/creative
+    res_no = runner.invoke(main_cli, ["analyze-reference", str(video), "--no-learn"])
+    assert res_no.exit_code == 0
+    assert not (tmp_path / ".veas" / "creative" / "observations.jsonl").exists()
+
+    # Default --learn + --tags + --global
+    res_yes = runner.invoke(
+        main_cli,
+        ["analyze-reference", str(video), "--tags", "tech,youtube", "--global"],
+    )
+    assert res_yes.exit_code == 0
+    local_obs = tmp_path / ".veas" / "creative" / "observations.jsonl"
+    global_obs = global_dir / "observations.jsonl"
+    assert local_obs.exists()
+    assert (tmp_path / ".veas" / "creative" / "style_memory.json").exists()
+    assert global_obs.exists()
+
+    global_text = global_obs.read_text(encoding="utf-8")
+    assert "sample_ref.mp4" in global_text
+    assert "secret_dir" not in global_text
+    assert "tech" in global_text
+
+
+def test_trends_cli_show_rebuild_reset(monkeypatch, tmp_path):
+    """VEAS-05 #17: veas trends show [--json], rebuild, and reset [--hard]."""
+    monkeypatch.chdir(tmp_path)
+    global_dir = tmp_path / "global_creative"
+    monkeypatch.setattr(
+        "veas.creative.trend_learner.TrendLearner.global_store_dir",
+        classmethod(lambda cls: global_dir),
+    )
+
+    runner = CliRunner()
+    empty_res = runner.invoke(main_cli, ["trends", "show"])
+    assert empty_res.exit_code == 0
+    assert "No creative trend memory found" in empty_res.output
+
+    # Populate via TrendLearner
+    from veas.creative.trend_learner import TrendLearner
+
+    learner = TrendLearner()
+    video = tmp_path / "demo.mp4"
+    video.write_bytes(b"x")
+    learner.record_reference(_make_cli_reference(video), tags=["vlog"], task_id="CLI-1")
+
+    rebuild_res = runner.invoke(main_cli, ["trends", "rebuild", "--alpha", "0.3"])
+    assert rebuild_res.exit_code == 0
+    assert "1 positive observations" in rebuild_res.output
+
+    show_json = runner.invoke(main_cli, ["trends", "show", "--json"])
+    assert show_json.exit_code == 0
+    data = json.loads(show_json.output)
+    assert data["positive_observations"] == 1
+
+    reset_hard = runner.invoke(main_cli, ["trends", "reset", "--hard"])
+    assert reset_hard.exit_code == 0
+    assert not learner.observations_path.exists()
+
+
+def test_assemble_trends_cli(monkeypatch, tmp_path):
+    """VEAS-05 #18: veas assemble --apply-trends --trend-weight --learn-trends --global."""
+    monkeypatch.chdir(tmp_path)
+    global_dir = tmp_path / "global_creative"
+    monkeypatch.setattr(
+        "veas.creative.trend_learner.TrendLearner.global_store_dir",
+        classmethod(lambda cls: global_dir),
+    )
+
+    from veas.creative.trend_learner import TrendLearner
+
+    g_learner = TrendLearner(global_dir)
+    video = tmp_path / "g.mp4"
+    video.write_bytes(b"x")
+    g_learner.record_reference(_make_cli_reference(video), task_id="G-1")
+    g_learner.rebuild_profile()
+
+    runner = CliRunner()
+    res = runner.invoke(
+        main_cli,
+        [
+            "assemble",
+            "Make a fast tech video",
+            "--task-id",
+            "ASM-TREND",
+            "--apply-trends",
+            "--trend-weight",
+            "0.4",
+            "--learn-trends",
+            "--global",
+        ],
+    )
+    assert res.exit_code == 0
+    assert "Applying global trend profile" in res.output
+
+    from veas.core.handoff_io import read_handoff
+
+    brief = read_handoff(tmp_path / ".veas" / "handoffs" / "ASM-TREND.md")
+    assert brief.apply_trends is True
+    assert brief.learn_trends is True
+
+
+def test_veas_fonts_analyze_text_style_and_lite_caption_cli(monkeypatch, tmp_path):
+    """VEAS-05 #14: CLI tests for veas fonts, analyze-text-style, plan-overlays, and veas-lite caption."""
+    from veas.cli.lite import cli as lite_cli
+    from veas.models.creative import FontCatalogEntry, FontLicenseTier, TextStyleProfile
+
+    runner = CliRunner()
+
+    # 1. veas fonts list --script ml --json
+    res_list = runner.invoke(
+        main_cli, ["fonts", "list", "--script", "ml", "--fonts-dir", str(tmp_path), "--json"]
+    )
+    assert res_list.exit_code == 0
+    ml_fonts = json.loads(res_list.output)
+    assert any(f["family"] == "Noto Sans Malayalam" for f in ml_fonts)
+
+    # 2. veas fonts scan-personal
+    personal_dir = tmp_path / "personal"
+    personal_dir.mkdir(parents=True)
+    (personal_dir / "MyFont.ttf").write_bytes(b"\x00\x01\x00\x00" + b"\x00" * 16)
+    res_scan = runner.invoke(
+        main_cli, ["fonts", "scan-personal", "--fonts-dir", str(tmp_path), "--json"]
+    )
+    assert res_scan.exit_code == 0
+    scanned = json.loads(res_scan.output)
+    assert len(scanned) == 1
+    assert scanned[0]["license_tier"] == "PERSONAL_USE_ONLY"
+
+    # 3. veas fonts fetch (mocked)
+    fetched_path = tmp_path / "oss" / "Manjari-Regular.ttf"
+    fetched_path.parent.mkdir(parents=True)
+    fetched_path.write_bytes(b"\x00\x01\x00\x00" + b"\x00" * 16)
+    monkeypatch.setattr(
+        "veas.creative.font_manager.FontManager.fetch_font",
+        lambda self, family, timeout_sec=15.0: FontCatalogEntry(
+            family=family,
+            scripts=["ml"],
+            license="OFL-1.1",
+            license_tier=FontLicenseTier.OSS,
+            filename="Manjari-Regular.ttf",
+            local_path=fetched_path,
+        ),
+    )
+    res_fetch = runner.invoke(
+        main_cli, ["fonts", "fetch", "Manjari", "--fonts-dir", str(tmp_path), "--json"]
+    )
+    assert res_fetch.exit_code == 0
+    assert json.loads(res_fetch.output)["family"] == "Manjari"
+
+    # 4. veas analyze-text-style
+    ref_img = tmp_path / "ref.png"
+    ref_img.write_bytes(b"PNG")
+    cutout_out = tmp_path / "cutout.png"
+    monkeypatch.setattr(
+        "veas.creative.reference_analyzer.ReferenceAnalyzer.extract_text_style",
+        lambda self, *a, **kw: TextStyleProfile(fill_hex="#FFEE00", pill_hex="#111111"),
+    )
+    monkeypatch.setattr(
+        "veas.creative.reference_analyzer.ReferenceAnalyzer.extract_text_cutout",
+        lambda self, _src, out, **kw: Path(out),
+    )
+    res_style = runner.invoke(
+        main_cli,
+        ["analyze-text-style", str(ref_img), "--cutout-out", str(cutout_out), "--json"],
+    )
+    assert res_style.exit_code == 0
+    assert json.loads(res_style.output)["fill_hex"] == "#FFEE00"
+
+    # 5. veas plan-overlays --font-family --text-style --render-png
+    style_json = tmp_path / "style.json"
+    style_json.write_text(TextStyleProfile(fill_hex="#FFFFFF").model_dump_json(), encoding="utf-8")
+    fake_png = tmp_path / "l3.png"
+    fake_png.write_bytes(b"PNG")
+    monkeypatch.setattr(
+        "veas.creative.font_manager.FontManager.resolve_font",
+        lambda self, **kw: (
+            FontCatalogEntry(
+                family="Noto Sans Malayalam",
+                scripts=["ml"],
+                license="OFL-1.1",
+                license_tier=FontLicenseTier.OSS,
+                filename="NotoSansMalayalam-Regular.ttf",
+                local_path=fetched_path,
+            ),
+            None,
+        ),
+    )
+    monkeypatch.setattr(
+        "veas.creative.text_renderer.TextRenderer.render_text_png",
+        lambda self, *a, **kw: fake_png,
+    )
+    res_ov = runner.invoke(
+        main_cli,
+        [
+            "plan-overlays",
+            "--lower-third",
+            "മലയാളം",
+            "--font-family",
+            "Noto Sans Malayalam",
+            "--text-style",
+            str(style_json),
+            "--render-png",
+            "--json",
+        ],
+    )
+    assert res_ov.exit_code == 0
+    ov_plan = json.loads(res_ov.output)
+    assert ov_plan["directives"][0]["source_path"] == str(fake_png)
+    assert ov_plan["directives"][0]["render_as_png"] is True
+
+    # 6. veas-lite caption --fonts-dir
+    res_lite = runner.invoke(
+        lite_cli,
+        ["caption", "video.mp4", "subs.srt", "--fonts-dir", r"C:\fonts\oss"],
+    )
+    assert res_lite.exit_code == 0
+    assert r"fontsdir=C\:/fonts/oss" in res_lite.output
+
+
+def test_luts_cli_subcommands(monkeypatch, tmp_path):
+    """VEAS-06 #14: veas luts list|scan-personal|generate-moods|fetch with --luts-dir & --json."""
+    luts_root = tmp_path / "luts"
+    personal_dir = luts_root / "personal"
+    personal_dir.mkdir(parents=True)
+    (personal_dir / "RocketStock_Sample.cube").write_text(
+        "LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n",
+        encoding="utf-8",
+    )
+
+    runner = CliRunner()
+
+    # 1. luts list --json
+    res_list = runner.invoke(
+        main_cli,
+        ["luts", "list", "--luts-dir", str(luts_root), "--json"],
+    )
+    assert res_list.exit_code == 0
+    listed = json.loads(res_list.output)
+    assert any(e["name"] == "Kodak Portra 400" for e in listed)
+    assert any(
+        e["name"] == "RocketStock_Sample" and e["license_tier"] == "PERSONAL_USE_ONLY"
+        for e in listed
+    )
+
+    # 2. luts scan-personal --json
+    res_scan = runner.invoke(
+        main_cli,
+        ["luts", "scan-personal", "--luts-dir", str(luts_root), "--json"],
+    )
+    assert res_scan.exit_code == 0
+    scanned = json.loads(res_scan.output)
+    assert len(scanned) == 1
+    assert scanned[0]["license_tier"] == "PERSONAL_USE_ONLY"
+
+    # 3. luts generate-moods --json
+    res_gen = runner.invoke(
+        main_cli,
+        ["luts", "generate-moods", "--luts-dir", str(luts_root), "--json"],
+    )
+    assert res_gen.exit_code == 0
+    generated = json.loads(res_gen.output)
+    assert len(generated) == 8
+    for p in generated.values():
+        assert Path(p).exists()
+
+    # 4. luts fetch --json (mocked network)
+    from veas.models.creative import LutCatalogEntry, LutLicenseTier
+
+    fetched_path = luts_root / "oss" / "kodak_portra_400.cube"
+    fetched_path.parent.mkdir(parents=True, exist_ok=True)
+    fetched_path.write_text("LUT_3D_SIZE 2\n", encoding="utf-8")
+    monkeypatch.setattr(
+        "veas.creative.lut_manager.LutManager.fetch_lut",
+        lambda self, name, **kw: LutCatalogEntry(
+            name="Kodak Portra 400",
+            category="film_stock",
+            license="MIT",
+            license_tier=LutLicenseTier.OSS,
+            filename="kodak_portra_400.cube",
+            local_path=fetched_path,
+        ),
+    )
+    res_fetch = runner.invoke(
+        main_cli,
+        ["luts", "fetch", "Kodak Portra 400", "--luts-dir", str(luts_root), "--json"],
+    )
+    assert res_fetch.exit_code == 0
+    fetched = json.loads(res_fetch.output)
+    assert fetched["local_path"] == str(fetched_path)
+
+
+def test_veas06_cli_look01_grade_and_reel_versioning(tmp_path) -> None:
+    """VEAS-06 #12: CLI look01-grade, look01-reel, non-destructive _edit_vN.mp4, and edit.json."""
+    import json
+
+    from click.testing import CliRunner
+
+    from veas.cli.main import cli, resolve_next_edit_version
+
+    runner = CliRunner()
+    c1 = tmp_path / "c1.mp4"
+    c2 = tmp_path / "c2.mp4"
+    c1.write_bytes(b"fake1")
+    c2.write_bytes(b"fake2")
+
+    res_grade = runner.invoke(
+        cli,
+        ["look01-grade", str(c1), "--lut-variant", "33", "--source-profile", "rec709", "--json"],
+    )
+    assert res_grade.exit_code == 0, res_grade.output
+    grade_payload = json.loads(res_grade.output)
+    assert grade_payload["warning"] is not None
+    assert any("rgb48le" in str(x) for x in grade_payload["cmd"])
+
+    out_dir = tmp_path / "dist"
+    res_reel1 = runner.invoke(
+        cli,
+        [
+            "look01-reel",
+            str(c1),
+            str(c2),
+            "--project",
+            "ktm",
+            "--output-dir",
+            str(out_dir),
+            "--json",
+        ],
+    )
+    assert res_reel1.exit_code == 0, res_reel1.output
+    p1 = json.loads(res_reel1.output)
+    assert p1["version"] == 1
+    assert p1["video_output"].endswith("ktm_edit_v1.mp4")
+    assert (out_dir / "edit.json").is_file()
+
+    (out_dir / "ktm_edit_v1.mp4").write_bytes(b"rendered_v1")
+    v2, v2_path, _ = resolve_next_edit_version(out_dir, "ktm")
+    assert v2 == 2
+    assert v2_path.name == "ktm_edit_v2.mp4"
+
+
+def test_veas07_cli_discover_audio_and_audio_query_wiring(tmp_path: Path, monkeypatch) -> None:
+    """VEAS-07 #13: discover-audio, build-storyline --audio-query, look01-reel --audio-query, assemble --audio-query."""
+    import json
+
+    from click.testing import CliRunner
+
+    from veas.cli.main import cli
+    from veas.core.handoff_io import read_handoff
+    from veas.creative.audio_discovery import AudioDiscoveryService
+    from veas.models.creative import AudioAcquisitionResult
+
+    monkeypatch.chdir(tmp_path)
+    wav = tmp_path / "cached_track.wav"
+    wav.write_bytes(b"RIFF....WAVE")
+
+    fake_result = AudioAcquisitionResult(
+        query="epic trailer",
+        provider="openverse",
+        track_id="ov1",
+        title="Epic Trailer",
+        local_path=wav,
+        duration_sec=12.0,
+        sample_rate_hz=44100,
+        cache_hit=False,
+        license_tier="cc0_pdm",
+        license_warning=None,
+    )
+    monkeypatch.setattr(
+        AudioDiscoveryService,
+        "discover_and_fetch",
+        lambda self, req: fake_result,
+    )
+
+    runner = CliRunner()
+
+    # 1. discover-audio --json
+    res_disc = runner.invoke(cli, ["discover-audio", "epic trailer", "--cc0-only", "--json"])
+    assert res_disc.exit_code == 0, res_disc.output
+    disc_payload = json.loads(res_disc.output)
+    assert disc_payload["track_id"] == "ov1"
+    assert disc_payload["license_tier"] == "cc0_pdm"
+
+    # 2. assemble --audio-query persists audio_query in handoff
+    res_asm = runner.invoke(
+        cli, ["assemble", "Create reel", "--task-id", "V7-ASM", "--audio-query", "epic trailer"]
+    )
+    assert res_asm.exit_code == 0, res_asm.output
+    handoff = read_handoff(tmp_path / ".veas" / "handoffs" / "V7-ASM.md")
+    assert handoff.audio_query == "epic trailer"
+
+    # 3. build-storyline with neither --music nor --audio-query fails cleanly
+    clip = tmp_path / "clip.mp4"
+    clip.write_bytes(b"fake_clip")
+    res_bad_bs = runner.invoke(cli, ["build-storyline", "--clips", str(clip)])
+    assert res_bad_bs.exit_code != 0
+
+    # 3b. build-storyline --audio-query succeeds without --music
+    from veas.creative.storyline_engine import StorylineEngine
+    from veas.models.creative import MusicStructure, MusicZone, StoryBeat, StorylinePlan
+
+    fake_storyline = StorylinePlan(
+        task_id="BS-V7",
+        theme="cinematic",
+        total_duration_sec=4.0,
+        music=MusicStructure(
+            source_path=str(wav),
+            duration_sec=12.0,
+            bpm=120.0,
+            beat_times=[0.5, 1.0],
+            zones=[
+                MusicZone(
+                    zone_type="drop",
+                    start_sec=2.0,
+                    end_sec=4.0,
+                    mean_energy=0.9,
+                    peak_energy=1.0,
+                )
+            ],
+            drop_timestamp_sec=2.0,
+        ),
+        beats=[
+            StoryBeat(
+                act="hook",
+                source_path=str(clip),
+                in_sec=0.0,
+                out_sec=4.0,
+                timeline_start_sec=0.0,
+                timeline_end_sec=4.0,
+                narrative_role="opener",
+            )
+        ],
+    )
+    monkeypatch.setattr(StorylineEngine, "build_storyline", lambda self, **kw: fake_storyline)
+    res_ok_bs = runner.invoke(
+        cli, ["build-storyline", "--clips", str(clip), "--audio-query", "epic trailer", "--json"]
+    )
+    assert res_ok_bs.exit_code == 0, res_ok_bs.output
+    assert "BS-V7" in res_ok_bs.output
+
+    # 4. look01-reel --audio-query resolves music_path into edit.json
+    out_dir = tmp_path / "dist"
+    res_reel = runner.invoke(
+        cli,
+        [
+            "look01-reel",
+            str(clip),
+            "--audio-query",
+            "epic trailer",
+            "--cc0-only",
+            "--output-dir",
+            str(out_dir),
+            "--json",
+        ],
+    )
+    assert res_reel.exit_code == 0, res_reel.output
+    reel_payload = json.loads(res_reel.output)
+    assert reel_payload["plan"]["music_path"] == str(wav)
+
+
+def test_veas07_cli_analyze_reference_and_trends_rebuild_sidecar_isolated(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """VEAS-07 #14: analyze-reference and trends rebuild write sidecars into tmp_path/skills/ only."""
+    from click.testing import CliRunner
+
+    from veas.cli.main import cli
+    from veas.creative.reference_analyzer import ReferenceAnalyzer
+    from veas.models.creative import (
+        AudioProfile,
+        DominantPalette,
+        MotionProfile,
+        ReferenceAnalysis,
+        ShotBoundary,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    for skill_name in ("veas-director", "veas"):
+        (tmp_path / "skills" / skill_name).mkdir(parents=True)
+
+    video = tmp_path / "ref.mp4"
+    video.write_bytes(b"fake_video")
+
+    palette = DominantPalette(
+        hex_colors=["#142850"],
+        lab_centroids=[[40.0, -5.0, 10.0]],
+        saturation_mean=0.6,
+        brightness_mean=0.5,
+    )
+    fake_analysis = ReferenceAnalysis(
+        source_path=str(video),
+        duration_sec=10.0,
+        shot_boundaries=[
+            ShotBoundary(start_sec=0.0, end_sec=2.5, duration_sec=2.5, dominant_palette=palette),
+            ShotBoundary(start_sec=2.5, end_sec=5.0, duration_sec=2.5, dominant_palette=palette),
+        ],
+        avg_shot_duration_sec=2.5,
+        cut_rhythm_class="fast",
+        palette=palette,
+        motion=MotionProfile(mean_magnitude=4.0, peak_magnitude=8.0, motion_class="gentle"),
+        audio=AudioProfile(
+            bpm=128.0,
+            beat_times=[0.5, 1.0],
+            spectral_centroid_mean=2200.0,
+            zcr_mean=0.05,
+            energy_envelope=[0.5, 0.7],
+            tempo_stability=0.9,
+        ),
+    )
+    monkeypatch.setattr(ReferenceAnalyzer, "analyze", lambda self, p: fake_analysis)
+
+    runner = CliRunner()
+    res_ar = runner.invoke(cli, ["analyze-reference", str(video), "--task-id", "AR-V7"])
+    assert res_ar.exit_code == 0, res_ar.output
+    assert (tmp_path / "skills" / "veas-director" / "references" / "learned_trends.md").is_file()
+    assert (tmp_path / "skills" / "veas" / "references" / "learned_trends.md").is_file()
+
+    # Delete sidecars and verify trends rebuild regenerates them
+    (tmp_path / "skills" / "veas-director" / "references" / "learned_trends.md").unlink()
+    res_rb = runner.invoke(cli, ["trends", "rebuild"])
+    assert res_rb.exit_code == 0, res_rb.output
+    assert (tmp_path / "skills" / "veas-director" / "references" / "learned_trends.md").is_file()

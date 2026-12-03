@@ -186,6 +186,10 @@ class CoordinatorStateMachine:
             photo_integration=self.handoff.photo_integration,
             overlay_enabled=self.handoff.overlay_enabled,
             production_master=self.handoff.production_master,
+            learn_trends=self.handoff.learn_trends,
+            apply_trends=self.handoff.apply_trends,
+            look01_reel=self.handoff.look01_reel,
+            audio_query=self.handoff.audio_query,
         )
         self.save()
         return next_tier

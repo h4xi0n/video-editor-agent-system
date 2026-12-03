@@ -20,3 +20,7 @@ Specialist agent for planning and compiling strictly opt-in pure-FFmpeg (`libavf
 - **Strict Opt-In Gate:** Never apply effects unless explicitly requested (`enabled=True`, `--effect`, or `HandoffBrief.cinematic_effects=True`).
 - Never allow `ExecutionMode.STREAM_COPY` when `effects_plan.enabled` is `True` and `directives` is non-empty.
 - Report completion with `DONE`.
+
+
+## Look 01 Single-Pass Vignette/Grain Guard
+- When `ColorGradeSpec.uses_look01_chain` is active (`vignette=PI/8`, `noise=c0s=4:c0f=t`), `compile_timeline_filtergraph()` skips duplicate `EffectsEngine` `vignette` and `film_grain` directives.

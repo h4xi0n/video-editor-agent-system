@@ -1,0 +1,150 @@
+# Curated Open-Source Multilingual Font Catalog (VEAS-05)
+# All entries are vetted OFL-1.1 or Apache-2.0 open-source fonts.
+# No font binaries are bundled in the repository; fonts are fetched on-demand
+# into .veas/fonts/oss/ with traversal, magic-byte, and optional SHA-256 checks.
+
+fonts:
+  # ---------------------------------------------------------------------------
+  # Malayalam (ml) — Mandatory Indic Script Support
+  # ---------------------------------------------------------------------------
+  - family: "Noto Sans Malayalam"
+    scripts: ["ml", "en"]
+    license: "OFL-1.1"
+    license_tier: "OSS"
+    font_class: "sans"
+    filename: "NotoSansMalayalam-Regular.ttf"
+    download_url: "https://github.com/google/fonts/raw/main/ofl/notosansmalayalam/NotoSansMalayalam%5Bwdth%2Cwght%5D.ttf"
+
+  - family: "Noto Serif Malayalam"
+    scripts: ["ml", "en"]
+    license: "OFL-1.1"
+    license_tier: "OSS"
+    font_class: "serif"
+    filename: "NotoSerifMalayalam-Regular.ttf"
+    download_url: "https://github.com/google/fonts/raw/main/ofl/notoserifmalayalam/NotoSerifMalayalam%5Bwght%5D.ttf"
+
+  - family: "Manjari"
+    scripts: ["ml", "en"]
+    license: "OFL-1.1"
+    license_tier: "OSS"
+    font_class: "sans"
+    filename: "Manjari-Regular.ttf"
+    download_url: "https://github.com/google/fonts/raw/main/ofl/manjari/Manjari-Regular.ttf"
+
+  - family: "Gayathri"
+    scripts: ["ml", "en"]
+    license: "OFL-1.1"
+    license_tier: "OSS"
+    font_class: "sans"
+    filename: "Gayathri-Regular.ttf"
+    download_url: "https://github.com/google/fonts/raw/main/ofl/gayathri/Gayathri-Regular.ttf"
+
+  - family: "Meera"
+    scripts: ["ml", "en"]
+    license: "OFL-1.1"
+    license_tier: "OSS"
+    font_class: "sans"
+    filename: "Meera-Regular.ttf"
+    download_url: "https://github.com/SMC/Meera/raw/master/Meera-Regular.ttf"
+
+  - family: "Rachana"
+    scripts: ["ml", "en"]
+    license: "OFL-1.1"
+    license_tier: "OSS"
+    font_class: "serif"
+    filename: "Rachana-Regular.ttf"
+    download_url: "https://github.com/SMC/Rachana/raw/master/Rachana-Regular.ttf"
+
+  - family: "Baloo Chettan 2"
+    scripts: ["ml", "en"]
+    license: "OFL-1.1"
+    license_tier: "OSS"
+    font_class: "display"
+    filename: "BalooChettan2-Regular.ttf"
+    download_url: "https://github.com/google/fonts/raw/main/ofl/baloochettan2/BalooChettan2%5Bwght%5D.ttf"
+
+  - family: "Anek Malayalam"
+    scripts: ["ml", "en"]
+    license: "OFL-1.1"
+    license_tier: "OSS"
+    font_class: "sans"
+    filename: "AnekMalayalam-Regular.ttf"
+    download_url: "https://github.com/google/fonts/raw/main/ofl/anekmalayalam/AnekMalayalam%5Bwdth%2Cwght%5D.ttf"
+
+  # ---------------------------------------------------------------------------
+  # Hindi / Devanagari (hi) — Mandatory Indic Script Support
+  # ---------------------------------------------------------------------------
+  - family: "Noto Sans Devanagari"
+    scripts: ["hi", "en"]
+    license: "OFL-1.1"
+    license_tier: "OSS"
+    font_class: "sans"
+    filename: "NotoSansDevanagari-Regular.ttf"
+    download_url: "https://github.com/google/fonts/raw/main/ofl/notosansdevanagari/NotoSansDevanagari%5Bwdth%2Cwght%5D.ttf"
+
+  - family: "Noto Serif Devanagari"
+    scripts: ["hi", "en"]
+    license: "OFL-1.1"
+    license_tier: "OSS"
+    font_class: "serif"
+    filename: "NotoSerifDevanagari-Regular.ttf"
+    download_url: "https://github.com/google/fonts/raw/main/ofl/notoserifdevanagari/NotoSerifDevanagari%5Bwght%5D.ttf"
+
+  - family: "Mukta"
+    scripts: ["hi", "en"]
+    license: "OFL-1.1"
+    license_tier: "OSS"
+    font_class: "sans"
+    filename: "Mukta-Regular.ttf"
+    download_url: "https://github.com/google/fonts/raw/main/ofl/mukta/Mukta-Regular.ttf"
+
+  - family: "Baloo 2"
+    scripts: ["hi", "en"]
+    license: "OFL-1.1"
+    license_tier: "OSS"
+    font_class: "display"
+    filename: "Baloo2-Regular.ttf"
+    download_url: "https://github.com/google/fonts/raw/main/ofl/baloo2/Baloo2%5Bwght%5D.ttf"
+
+  - family: "Poppins"
+    scripts: ["hi", "en"]
+    license: "OFL-1.1"
+    license_tier: "OSS"
+    font_class: "sans"
+    filename: "Poppins-Regular.ttf"
+    download_url: "https://github.com/google/fonts/raw/main/ofl/poppins/Poppins-Regular.ttf"
+
+  - family: "Anek Devanagari"
+    scripts: ["hi", "en"]
+    license: "OFL-1.1"
+    license_tier: "OSS"
+    font_class: "sans"
+    filename: "AnekDevanagari-Regular.ttf"
+    download_url: "https://github.com/google/fonts/raw/main/ofl/anekdevanagari/AnekDevanagari%5Bwdth%2Cwght%5D.ttf"
+
+  - family: "Hind"
+    scripts: ["hi", "en"]
+    license: "OFL-1.1"
+    license_tier: "OSS"
+    font_class: "sans"
+    filename: "Hind-Regular.ttf"
+    download_url: "https://github.com/google/fonts/raw/main/ofl/hind/Hind-Regular.ttf"
+
+  # ---------------------------------------------------------------------------
+  # Latin / Multilingual Fallback (en / multi)
+  # ---------------------------------------------------------------------------
+  - family: "Inter"
+    scripts: ["en", "multi"]
+    license: "OFL-1.1"
+    license_tier: "OSS"
+    font_class: "sans"
+    filename: "Inter-Regular.ttf"
+    download_url: "https://github.com/google/fonts/raw/main/ofl/inter/Inter%5Bopsz%2Cwght%5D.ttf"
+
+  - family: "Noto Sans"
+    scripts: ["en", "multi"]
+    license: "OFL-1.1"
+    license_tier: "OSS"
+    font_class: "sans"
+    filename: "NotoSans-Regular.ttf"
+    download_url: "https://github.com/google/fonts/raw/main/ofl/notosans/NotoSans%5Bwdth%2Cwght%5D.ttf"

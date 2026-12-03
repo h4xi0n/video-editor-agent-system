@@ -380,3 +380,36 @@ def test_audit_transition_audio_skips_hard_cut_and_split_edits(monkeypatch, tmp_
     report = audit_transition_audio(tmp_path / "dummy.mp4", "QC-MIXED-04", plan)
     assert report.status == AuditStatus.PASS
     assert report.measured_metrics["transitions_checked"] == 0
+
+
+def test_veas06_loudness_audit_social_reel_punchy() -> None:
+    """VEAS-06 #11: audit_loudness validates -8.0 LUFS for social_reel_punchy vs -14.0 default."""
+    from pathlib import Path
+
+    from veas.engine.qc.loudness import audit_loudness
+    from veas.models.qc import AuditStatus
+
+    ebur_out = """
+    Summary:
+      Integrated loudness:
+        I:         -8.1 LUFS
+      Loudness range:
+        LRA:        5.5 LU
+      True peak:
+        Peak:      -1.2 dBFS
+    """
+    res_punchy = audit_loudness(
+        Path("reel.mp4"),
+        task_id="LOOK01-QC",
+        mock_output=ebur_out,
+        preset_name="social_reel_punchy",
+    )
+    assert res_punchy.status == AuditStatus.PASS
+    assert res_punchy.threshold_metrics["target_lufs"] == -8.0
+
+    res_default = audit_loudness(
+        Path("reel.mp4"),
+        task_id="LOOK01-QC-DEF",
+        mock_output=ebur_out,
+    )
+    assert res_default.status == AuditStatus.FAIL

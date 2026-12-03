@@ -69,6 +69,25 @@ class ColorGradeSpec(BaseModel):
     brightness: float = Field(default=0.0, ge=-1.0, le=1.0)
     saturation: float = Field(default=1.0, ge=0.0, le=3.0)
     target_color_space: str = "bt709"
+    lut_intensity: float = Field(default=1.0, ge=0.0, le=1.0)
+    lut_interp: Literal["tetrahedral", "trilinear", "pyramid", "prism", "nearest"] = "tetrahedral"
+    lut_bit_depth: Literal["default", "rgb48le"] = "default"
+    input_color_range: Optional[Literal["tv", "pc"]] = None
+    input_color_matrix: Optional[str] = None
+    vignette_angle: Optional[str] = None
+    grain_c0s: Optional[int] = Field(default=None, ge=0, le=100)
+    source_log_profile: Optional[str] = None
+
+    @property
+    def uses_look01_chain(self) -> bool:
+        """True when Look 01 precision 16-bit LUT chain options are active."""
+        return bool(
+            self.lut_bit_depth == "rgb48le"
+            or self.input_color_range is not None
+            or self.input_color_matrix is not None
+            or self.vignette_angle is not None
+            or self.grain_c0s is not None
+        )
 
 
 class SubtitleSpec(BaseModel):
@@ -84,6 +103,7 @@ class SubtitleSpec(BaseModel):
     outline_color_hex: str = Field(default="&H00000000")
     outline_width: int = Field(default=2)
     alignment: int = Field(default=2)
+    fonts_dir: Optional[Path] = None
 
 
 class TimelineEDL(BaseModel):

@@ -42,3 +42,4 @@ Coordinator orchestrates the 6-tier post-production assembly line:
 
 - Never execute destructive overwrites on source media files.
 - Always conclude completed orchestration runs with `DONE`.
+- See `references/learned_trends.md` for current learned visual/audio trends.

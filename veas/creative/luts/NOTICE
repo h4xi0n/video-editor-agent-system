@@ -1,0 +1,12 @@
+VEAS Bundled 3D LUT Assets — Attribution & Usage Notice
+========================================================
+
+The `.cube` 3D LUT files in this directory are bundled from Look 01 by `@shakirc.ai`:
+
+- `Look01_TealOrange_Master_SLog3_65.cube` — 65-point master 3D LUT (Sony S-Log3 / S-Gamut3.Cine)
+- `Look01_TealOrange_Master_SLog3_33.cube` — 33-point lightweight 3D LUT (Sony S-Log3 / S-Gamut3.Cine)
+
+Usage Notes:
+- Designed specifically for **Sony S-Log3 / S-Gamut3.Cine** input footage decoded as legal-range BT.709.
+- Non-S-Log3 footage will exhibit shifted colors and should trigger a warning rather than silent substitution.
+- Vignette (`vignette=PI/8`) and fine film grain (`noise=c0s=4:c0f=t`) are applied in the FFmpeg filtergraph, not baked into the `.cube` files.

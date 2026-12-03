@@ -9,7 +9,9 @@ from veas.models.creative import (
     AcrossfadeCurve,
     BoundarySignals,
     EditorialMode,
+    EditorialProfile,
     FlareSpec,
+    Look01EditPlan,
     StorylinePlan,
     TransitionBackend,
     TransitionDirective,
@@ -19,6 +21,10 @@ from veas.models.creative import (
     TransitionSfxSpec,
 )
 from veas.models.edl import VideoSegment
+
+BEAT_SYNC_REEL_FORBIDDEN_PRESETS: frozenset[str] = frozenset(
+    {"whip_pan", "glitch_displace", "circleopen", "pixelize", "directional_warp"}
+)
 
 _PRESET_DEFAULT_DURATIONS: Dict[TransitionPresetName, float] = {
     "dissolve": 0.50,
@@ -39,6 +45,8 @@ _PRESET_DEFAULT_DURATIONS: Dict[TransitionPresetName, float] = {
     "hblur": 0.40,
     "pixelize": 0.45,
     "diag_wipe": 0.45,
+    "strip_transition": 0.65,
+    "wheel_portal": 0.70,
 }
 
 _PRESET_AUDIO_CURVES: Dict[TransitionPresetName, AcrossfadeCurve] = {
@@ -60,6 +68,8 @@ _PRESET_AUDIO_CURVES: Dict[TransitionPresetName, AcrossfadeCurve] = {
     "hblur": "qsin",
     "pixelize": "tri",
     "diag_wipe": "tri",
+    "strip_transition": "qsin",
+    "wheel_portal": "esin",
 }
 
 
@@ -192,7 +202,21 @@ class TransitionDecider:
         self,
         sig: BoundarySignals,
         requested_preset: Optional[TransitionPresetName],
+        editorial_profile: EditorialProfile = "default",
     ) -> TransitionPresetName:
+        if editorial_profile == "beat_sync_reel":
+            if requested_preset is not None:
+                if requested_preset in BEAT_SYNC_REEL_FORBIDDEN_PRESETS:
+                    raise ValueError(
+                        f"Transition preset '{requested_preset}' is forbidden under editorial_profile='beat_sync_reel'"
+                    )
+                return requested_preset
+            if sig.beat_strength >= self.BEAT_ENERGY_THRESHOLD:
+                return "strip_transition"
+            if sig.act_boundary:
+                return "hblur"
+            return "dissolve"
+
         if requested_preset is not None:
             return requested_preset
         if sig.motion_magnitude >= 0.70:
@@ -209,6 +233,7 @@ class TransitionDecider:
         *,
         enabled: bool = False,
         editorial_mode: EditorialMode = "auto",
+        editorial_profile: EditorialProfile = "default",
         storyline_plan: Optional[StorylinePlan] = None,
         scene_deltas: Optional[Sequence[float]] = None,
         speech_intervals: Optional[Sequence[Tuple[float, float]]] = None,
@@ -316,7 +341,9 @@ class TransitionDecider:
 
             if is_macro:
                 chosen_preset = self._select_macro_preset(
-                    sig, preset if (is_uniform or preset is not None) else None
+                    sig,
+                    preset if (is_uniform or preset is not None) else None,
+                    editorial_profile=editorial_profile,
                 )
                 req_dur = (
                     duration_sec
@@ -509,3 +536,60 @@ class TransitionDecider:
             total_overlap_sec=round(total_overlap, 4),
             effective_duration_sec=effective_duration,
         )
+
+    @staticmethod
+    def validate_beat_sync_reel_plan(
+        segments: Sequence[VideoSegment],
+        directives: Sequence[TransitionDirective],
+        *,
+        bw_band_segment_ids: Sequence[str] = (),
+        end_ramp_segment_ids: Sequence[str] = (),
+        effect_presets: Sequence[str] = (),
+    ) -> List[str]:
+        """Validate a timeline against Look 01 beat_sync_reel editorial rules.
+
+        Returns a list of violation messages (empty if valid).
+        """
+        violations: List[str] = []
+        for d in directives:
+            if d.preset in BEAT_SYNC_REEL_FORBIDDEN_PRESETS:
+                violations.append(
+                    f"Forbidden transition preset '{d.preset}' between "
+                    f"{d.from_segment_id} -> {d.to_segment_id} in beat_sync_reel"
+                )
+        for fx in effect_presets:
+            if fx in ("beat_flash", "whiteout_flash"):
+                violations.append(f"Forbidden flash effect '{fx}' in beat_sync_reel")
+
+        allowed_reuse = set(bw_band_segment_ids) | set(end_ramp_segment_ids)
+        seen_sources: set[str] = set()
+        for seg in segments:
+            src = str(seg.source_path)
+            if src in seen_sources and seg.segment_id not in allowed_reuse:
+                violations.append(
+                    f"Repeated source clip '{src}' on segment '{seg.segment_id}' "
+                    "(only allowed for end speed-ramp or B&W band snippets)"
+                )
+            seen_sources.add(src)
+        return violations
+
+    @staticmethod
+    def validate_look01_edit_plan(plan: Look01EditPlan) -> List[str]:
+        """Validate a Look01EditPlan (edit.json) against beat_sync_reel editorial rules."""
+        violations: List[str] = []
+        seen_clips: set[str] = set()
+        for seg in plan.segments:
+            if seg.transition and seg.transition in BEAT_SYNC_REEL_FORBIDDEN_PRESETS:
+                violations.append(
+                    f"Segment '{seg.segment_id}' uses forbidden transition '{seg.transition}'"
+                )
+            for fx in seg.effects:
+                if fx in ("beat_flash", "whiteout_flash"):
+                    violations.append(f"Segment '{seg.segment_id}' uses forbidden effect '{fx}'")
+            if seg.source_clip in seen_clips and not (seg.is_bw_band or seg.is_end_ramp):
+                violations.append(
+                    f"Repeated source_clip '{seg.source_clip}' on segment '{seg.segment_id}' "
+                    "(only allowed when is_bw_band=True or is_end_ramp=True)"
+                )
+            seen_clips.add(seg.source_clip)
+        return violations

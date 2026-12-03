@@ -1,7 +1,8 @@
 """Complex FFmpeg filtergraph compiler for stream-copy, frame-accurate concat, color grading, ducking, and subtitles."""
 
+import logging
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import List, Literal, Optional, Tuple
 
 from veas.creative.effects_engine import EffectsEngine
 from veas.creative.overlay_engine import OverlayEngine
@@ -9,8 +10,54 @@ from veas.creative.photo_engine import PhotoToVideoEngine
 from veas.creative.sfx_engine import SfxEngine
 from veas.creative.transitions_engine import TransitionsEngine
 from veas.models.creative import CropAnalysisResult
-from veas.models.edl import ExecutionMode, TimelineEDL
+from veas.models.edl import ColorGradeSpec, ExecutionMode, TimelineEDL
 from veas.utils.paths import sanitize_ffmpeg_filter_path, write_filter_script
+
+logger = logging.getLogger(__name__)
+
+LOOK01_LUTS_DIR = Path(__file__).resolve().parent.parent / "creative" / "luts"
+_SLOG3_ALIASES = {"slog3", "s-log3", "s-log3/s-gamut3.cine", "sgamut3cine"}
+
+
+def check_slog3_profile(
+    color_transfer: Optional[str] = None,
+    source_log_profile: Optional[str] = None,
+) -> Optional[str]:
+    """Warn when Look 01 S-Log3 LUT is paired with non-S-Log3 footage.
+
+    Returns the warning message if a non-S-Log3 profile is detected, else None.
+    """
+    profile = (source_log_profile or color_transfer or "").strip().lower()
+    if not profile or profile in _SLOG3_ALIASES:
+        return None
+    msg = (
+        f"Look 01 LUT expects Sony S-Log3 / S-Gamut3.Cine input, but detected "
+        f"'{source_log_profile or color_transfer}'. Colors may shift; never substitute "
+        "generic eq filters as Look 01."
+    )
+    logger.warning(msg)
+    return msg
+
+
+def build_look01_color_grade_spec(
+    lut_variant: Literal["65", "33"] = "65",
+    lut_path: Optional[Path] = None,
+    source_log_profile: Optional[str] = "slog3",
+) -> ColorGradeSpec:
+    """Build a ColorGradeSpec configured for Look 01 16-bit tetrahedral S-Log3 grading."""
+    resolved_lut = lut_path or (
+        LOOK01_LUTS_DIR / f"Look01_TealOrange_Master_SLog3_{lut_variant}.cube"
+    )
+    return ColorGradeSpec(
+        lut_path=resolved_lut,
+        lut_interp="tetrahedral",
+        lut_bit_depth="rgb48le",
+        input_color_range="tv",
+        input_color_matrix="bt709",
+        vignette_angle="PI/8",
+        grain_c0s=4,
+        source_log_profile=source_log_profile,
+    )
 
 
 def build_atempo_chain(speed_factor: float) -> str:
@@ -53,7 +100,8 @@ def compile_timeline_filtergraph(
              `hard_cut`/`j_cut`/`l_cut` `concat`, `xfade`, and `flare_leak` screen-blend).
            - Audio: `atrim`, `asetpts`, `atempo`, and concatenation into `[aconcat]` (plus
              split-edit `acrossfade`+`apad`, transition `acrossfade`, and SFX `amix` bus).
-           - Color Grade: `eq` (contrast, brightness, saturation) and `lut3d` (3D LUT file).
+           - Color Grade: `eq` (contrast, brightness, saturation), `lut3d`/`haldclut`
+             (3D LUT / HaldCLUT PNG with `lut_interp`), and `split`+`blend` intensity mixing.
            - Subtitles: `subtitles` filter with SSA force_style styling parameters.
            - Audio Bed Ducking: `volume` attenuation, `sidechaincompress` dynamic ducking,
              `amix` summation, and `loudnorm` standard compliance filter.
@@ -189,6 +237,14 @@ def compile_timeline_filtergraph(
         if effects_engine and edl.effects_plan:
             seg_dur = (seg.out_point_sec - seg.in_point_sec) / seg.speed_factor
             for d_idx, directive in enumerate(edl.effects_plan.directives):
+                if edl.color_grade and edl.color_grade.uses_look01_chain:
+                    if (
+                        directive.preset == "vignette"
+                        and edl.color_grade.vignette_angle is not None
+                    ) or (
+                        directive.preset == "film_grain" and edl.color_grade.grain_c0s is not None
+                    ):
+                        continue
                 if directive.scope == "per_segment" and (
                     directive.segment_id is None or directive.segment_id == seg.segment_id
                 ):
@@ -332,14 +388,73 @@ def compile_timeline_filtergraph(
     # Color grading
     if edl.color_grade:
         cg = edl.color_grade
+        if cg.uses_look01_chain and cg.source_log_profile:
+            check_slog3_profile(source_log_profile=cg.source_log_profile)
+
         color_filters: List[str] = []
         if cg.contrast != 1.0 or cg.brightness != 0.0 or cg.saturation != 1.0:
             color_filters.append(
                 f"eq=contrast={cg.contrast:.2f}:brightness={cg.brightness:.2f}:saturation={cg.saturation:.2f}"
             )
-        if cg.lut_path:
-            escaped_lut = sanitize_ffmpeg_filter_path(cg.lut_path)
-            color_filters.append(f"lut3d=file={escaped_lut}")
+        if cg.uses_look01_chain:
+            if cg.input_color_range or cg.input_color_matrix:
+                in_range = cg.input_color_range or "tv"
+                in_matrix = cg.input_color_matrix or "bt709"
+                color_filters.append(
+                    f"scale=in_range={in_range}:in_color_matrix={in_matrix}:flags=lanczos"
+                )
+            if cg.lut_bit_depth == "rgb48le":
+                color_filters.append("format=rgb48le")
+
+        if cg.lut_path and cg.lut_intensity > 0.0:
+            is_haldclut = cg.lut_path.suffix.lower() == ".png"
+            if is_haldclut:
+                hald_idx = len(input_specs)
+                input_specs.append(["-i", str(cg.lut_path)])
+                lut_filter = f"haldclut=interp={cg.lut_interp}"
+            else:
+                escaped_lut = sanitize_ffmpeg_filter_path(cg.lut_path)
+                lut_filter = f"lut3d=file={escaped_lut}:interp={cg.lut_interp}"
+
+            if cg.lut_intensity == 1.0 and not is_haldclut:
+                color_filters.append(lut_filter)
+            else:
+                if color_filters:
+                    filter_chains.append(f"{curr_v}{','.join(color_filters)}[vcolor_pre]")
+                    curr_v = "[vcolor_pre]"
+                    color_filters.clear()
+
+                has_post_lut = bool(
+                    cg.uses_look01_chain
+                    and (
+                        cg.lut_bit_depth == "rgb48le"
+                        or cg.vignette_angle
+                        or cg.grain_c0s is not None
+                    )
+                )
+                lut_out_pad = "[vcolor_lut]" if has_post_lut else "[vcolor]"
+                if cg.lut_intensity == 1.0 and is_haldclut:
+                    filter_chains.append(f"{curr_v}[{hald_idx}:v]{lut_filter}{lut_out_pad}")
+                else:
+                    # Blend graded stream with original via split + normal-mode opacity
+                    lut_in = f"[lut_src][{hald_idx}:v]" if is_haldclut else "[lut_src]"
+                    filter_chains.append(
+                        f"{curr_v}split[lut_base][lut_src];"
+                        f"{lut_in}{lut_filter}[lut_graded];"
+                        f"[lut_base][lut_graded]blend=all_mode=normal:all_opacity={cg.lut_intensity:.2f}"
+                        f"{lut_out_pad}"
+                    )
+                curr_v = lut_out_pad
+
+        if cg.uses_look01_chain:
+            if cg.lut_bit_depth == "rgb48le":
+                color_filters.append("format=rgb24")
+            if cg.vignette_angle:
+                color_filters.append(f"vignette={cg.vignette_angle}")
+            if cg.lut_bit_depth == "rgb48le" or cg.grain_c0s is not None:
+                color_filters.append("format=yuv420p")
+            if cg.grain_c0s is not None:
+                color_filters.append(f"noise=c0s={cg.grain_c0s}:c0f=t")
 
         if color_filters:
             combined_cg = ",".join(color_filters)
@@ -350,6 +465,11 @@ def compile_timeline_filtergraph(
     if effects_engine and edl.effects_plan:
         global_directives = [d for d in edl.effects_plan.directives if d.scope == "global"]
         for g_idx, directive in enumerate(global_directives):
+            if edl.color_grade and edl.color_grade.uses_look01_chain:
+                if (
+                    directive.preset == "vignette" and edl.color_grade.vignette_angle is not None
+                ) or (directive.preset == "film_grain" and edl.color_grade.grain_c0s is not None):
+                    continue
             fx_str = effects_engine.build_effect_filter(
                 directive,
                 width=edl.target_width,
@@ -390,7 +510,11 @@ def compile_timeline_filtergraph(
             f"Outline={sub.outline_width},"
             f"Alignment={sub.alignment}"
         )
-        filter_chains.append(f"{curr_v}subtitles={escaped_sub}:force_style='{style}'[vsub]")
+        sub_opts = [f"subtitles={escaped_sub}"]
+        if sub.fonts_dir is not None:
+            sub_opts.append(f"fontsdir={sanitize_ffmpeg_filter_path(sub.fonts_dir)}")
+        sub_opts.append(f"force_style='{style}'")
+        filter_chains.append(f"{curr_v}{':'.join(sub_opts)}[vsub]")
         curr_v = "[vsub]"
 
     # Production Master video finishing (BT.709 setparams + micro-sharpening)
@@ -556,5 +680,68 @@ def compile_vertical_reframe(
         filter_expr,
         "-c:a",
         "copy",
+        str(output_path),
+    ]
+
+
+def build_contact_sheet_command(
+    input_path: Path,
+    output_path: Path,
+    fps: float = 3.0,
+    tile: str = "4x4",
+    burn_timestamps: bool = True,
+    font_path: Optional[Path] = None,
+) -> List[str]:
+    """Build FFmpeg args to generate a timestamped contact sheet (fps=3 pre-edit, fps=4 post-edit)."""
+    vf_parts = [f"fps={fps:g}"]
+    if burn_timestamps:
+        drawtext_opts = [
+            "text='%{pts\\:hms}'",
+            "fontsize=24",
+            "fontcolor=white",
+            "box=1",
+            "boxcolor=black@0.6",
+            "x=10",
+            "y=10",
+        ]
+        if font_path is not None:
+            drawtext_opts.append(f"fontfile={sanitize_ffmpeg_filter_path(font_path)}")
+        vf_parts.append("drawtext=" + ":".join(drawtext_opts))
+    vf_parts.extend(["scale=360:-1", f"tile={tile}"])
+    return [
+        "-y",
+        "-i",
+        str(input_path),
+        "-vf",
+        ",".join(vf_parts),
+        "-frames:v",
+        "1",
+        str(output_path),
+    ]
+
+
+def build_comparison_still_command(
+    raw_path: Path,
+    graded_path: Path,
+    output_path: Path,
+    timestamp_sec: float = 0.0,
+) -> List[str]:
+    """Build FFmpeg args to extract a side-by-side (raw left, graded right) comparison still."""
+    return [
+        "-y",
+        "-ss",
+        f"{timestamp_sec:.3f}",
+        "-i",
+        str(raw_path),
+        "-ss",
+        f"{timestamp_sec:.3f}",
+        "-i",
+        str(graded_path),
+        "-filter_complex",
+        "[0:v][1:v]hstack=inputs=2[cmp]",
+        "-map",
+        "[cmp]",
+        "-frames:v",
+        "1",
         str(output_path),
     ]

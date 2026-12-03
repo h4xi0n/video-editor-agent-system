@@ -17,11 +17,12 @@ def read_handoff(file_path: Path) -> HandoffBrief:
 
     Parser Design:
         Complies with MAS handoff protocols, extracting header key-values (TASK_ID,
-        MODE, TIER, TARGET_AGENT, SPAWN_STATUS, MODEL_CLASS), asterisk/hyphen-delimited
-        bulleted lists (DOCS, CONTEXT), and zero-token boolean flags (AUDIO_SYNC,
-        COLOR_GRADE, SIDECHAIN_DUCK, SUBTITLES, VERTICAL_REFRAME, RUN_QC, REMEDIATION,
-        TRANSITION_DECIDE, CINEMATIC_TRANSITIONS, CINEMATIC_EFFECTS, SMART_CROP,
-        PHOTO_INTEGRATION, OVERLAY_ENABLED, PRODUCTION_MASTER).
+        MODE, TIER, TARGET_AGENT, SPAWN_STATUS, MODEL_CLASS, AUDIO_QUERY),
+        asterisk/hyphen-delimited bulleted lists (DOCS, CONTEXT), and zero-token boolean
+        flags (AUDIO_SYNC, COLOR_GRADE, SIDECHAIN_DUCK, SUBTITLES, VERTICAL_REFRAME,
+        RUN_QC, REMEDIATION, TRANSITION_DECIDE, CINEMATIC_TRANSITIONS,
+        CINEMATIC_EFFECTS, SMART_CROP, PHOTO_INTEGRATION, OVERLAY_ENABLED,
+        PRODUCTION_MASTER, LEARN_TRENDS, APPLY_TRENDS).
     """
     text = file_path.read_text(encoding="utf-8")
 
@@ -98,6 +99,10 @@ def read_handoff(file_path: Path) -> HandoffBrief:
         get_bool("OVERLAY_ENABLED") or get_bool("OVERLAY_APPLY") or get_bool("OVERLAY")
     )
     production_master = get_bool("PRODUCTION_MASTER") or get_bool("MASTER")
+    learn_trends = get_bool("LEARN_TRENDS")
+    apply_trends = get_bool("APPLY_TRENDS")
+    audio_query_str = get_val("AUDIO_QUERY")
+    audio_query = audio_query_str if audio_query_str else None
 
     return HandoffBrief(
         task_id=task_id,
@@ -126,6 +131,9 @@ def read_handoff(file_path: Path) -> HandoffBrief:
         photo_integration=photo_integration,
         overlay_enabled=overlay_enabled,
         production_master=production_master,
+        learn_trends=learn_trends,
+        apply_trends=apply_trends,
+        audio_query=audio_query,
     )
 
 
@@ -199,6 +207,12 @@ def write_handoff(brief: HandoffBrief, file_path: Path) -> Path:
         lines.append("OVERLAY_ENABLED: yes")
     if brief.production_master:
         lines.append("PRODUCTION_MASTER: yes")
+    if brief.learn_trends:
+        lines.append("LEARN_TRENDS: yes")
+    if brief.apply_trends:
+        lines.append("APPLY_TRENDS: yes")
+    if brief.audio_query:
+        lines.append(f"AUDIO_QUERY: {brief.audio_query}")
 
     lines.append("DONE")
 

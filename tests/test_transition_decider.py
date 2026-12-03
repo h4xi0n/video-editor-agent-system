@@ -211,3 +211,76 @@ def test_transition_decider_missing_signals_and_deterministic() -> None:
     assert plan_a.hard_cut_count == 2
     assert plan_a.total_overlap_sec == 0.0
     assert plan_a.effective_duration_sec == pytest.approx(10.5)
+
+
+def test_veas06_beat_sync_reel_editorial_validation(tmp_path) -> None:
+    """VEAS-06 #9: beat_sync_reel forbids whip_pan/flash/mid-reel repeats, allows end ramp & B&W band."""
+    from pathlib import Path
+
+    import pytest
+
+    from veas.creative.transition_decider import TransitionDecider
+    from veas.models.creative import Look01EditPlan, Look01SegmentSpec
+    from veas.models.edl import VideoSegment
+
+    decider = TransitionDecider()
+    segs = [
+        VideoSegment(
+            segment_id="s1", source_path=Path("a.mp4"), in_point_sec=0.0, out_point_sec=3.0
+        ),
+        VideoSegment(
+            segment_id="s2", source_path=Path("b.mp4"), in_point_sec=0.0, out_point_sec=3.0
+        ),
+    ]
+    with pytest.raises(ValueError, match="forbidden"):
+        decider.decide_transitions(
+            segs,
+            enabled=True,
+            editorial_mode="uniform",
+            editorial_profile="beat_sync_reel",
+            preset="whip_pan",
+        )
+
+    plan_ok = decider.decide_transitions(
+        segs,
+        enabled=True,
+        editorial_mode="uniform",
+        editorial_profile="beat_sync_reel",
+        preset="strip_transition",
+    )
+    assert plan_ok.directives[0].preset == "strip_transition"
+
+    bad_edit = Look01EditPlan(
+        segments=[
+            Look01SegmentSpec(
+                segment_id="1", source_clip="a.mp4", in_point_sec=0.0, out_point_sec=2.0
+            ),
+            Look01SegmentSpec(
+                segment_id="2", source_clip="a.mp4", in_point_sec=2.0, out_point_sec=4.0
+            ),
+        ]
+    )
+    assert len(TransitionDecider.validate_look01_edit_plan(bad_edit)) == 1
+
+    good_edit = Look01EditPlan(
+        segments=[
+            Look01SegmentSpec(
+                segment_id="1", source_clip="a.mp4", in_point_sec=0.0, out_point_sec=2.0
+            ),
+            Look01SegmentSpec(
+                segment_id="2",
+                source_clip="a.mp4",
+                in_point_sec=2.0,
+                out_point_sec=3.2,
+                is_bw_band=True,
+            ),
+            Look01SegmentSpec(
+                segment_id="3",
+                source_clip="a.mp4",
+                in_point_sec=3.2,
+                out_point_sec=5.0,
+                is_end_ramp=True,
+            ),
+        ]
+    )
+    assert TransitionDecider.validate_look01_edit_plan(good_edit) == []

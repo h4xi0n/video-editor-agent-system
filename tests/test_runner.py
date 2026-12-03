@@ -61,3 +61,49 @@ def test_runner_failure_handling():
             execute_ffmpeg_stream(["-i", "corrupt.mp4"])
         assert "exit code 1" in str(exc.value)
         assert "Invalid data found" in exc.value.stderr
+
+
+def test_veas06_chunked_480_frame_encode_and_frame_mismatch(tmp_path) -> None:
+    """VEAS-06 #6: 480-frame chunked encode splits chunks, concats, and checks frame count."""
+    from veas.engine.runner import execute_chunked_encode
+
+    inp = tmp_path / "src.mp4"
+    out = tmp_path / "out.mp4"
+    inp.write_bytes(b"fake")
+    calls = []
+
+    def fake_exec(cmd_args, **kwargs):
+        calls.append(cmd_args)
+        return 0
+
+    with (
+        patch("veas.engine.runner.execute_ffmpeg_stream", side_effect=fake_exec),
+        patch("veas.engine.runner.probe_frame_count", return_value=1000),
+    ):
+        res = execute_chunked_encode(
+            inp,
+            out,
+            vf_chain="format=yuv420p",
+            total_frames=1000,
+            fps=60.0,
+            chunk_frames=480,
+            scratch_dir=tmp_path / "chunks",
+        )
+        assert res == out
+        # 3 chunks (480, 480, 40) + 1 concat mux = 4 calls
+        assert len(calls) == 4
+        assert (tmp_path / "chunks" / "concat_chunks.txt").is_file()
+
+    with (
+        patch("veas.engine.runner.execute_ffmpeg_stream", return_value=0),
+        patch("veas.engine.runner.probe_frame_count", return_value=995),
+    ):
+        with pytest.raises(FFmpegExecutionError, match="frame-count mismatch"):
+            execute_chunked_encode(
+                inp,
+                out,
+                vf_chain="format=yuv420p",
+                total_frames=1000,
+                fps=60.0,
+                scratch_dir=tmp_path / "chunks_bad",
+            )

@@ -20,3 +20,7 @@ Specialist creative intelligence agent for transforming unorganized raw clips an
 - Never order clips purely by filename or creation timestamp when narrative roles dictate a stronger arc.
 - Ensure `climax` aligns to the primary music drop within beat tolerance.
 - Report completion with `DONE`.
+
+
+## Look 01 Kick-Band Beat/Drop Refinement
+- `StorylineEngine.analyze_music()` and `analyze_kick_band()` apply a 20-150 Hz SciPy bandpass filter (with pure SciPy fallback when `librosa` is absent) to refine beat onsets, detect bar/dip/drop timestamps, and compute `intro_skip_sec` to skip slow intros.

@@ -218,3 +218,21 @@ def test_transitions_expanded_presets_and_tier_a_custom_expr():
     whip_filter = engine.build_xfade_filter(whip_dir, "v0", "v1", "vconcat")
     assert "xfade=transition=custom:" in whip_filter
     assert "expr='" in whip_filter
+
+
+def test_veas06_strip_transition_and_wheel_portal_filters() -> None:
+    """VEAS-06 #9: strip_transition and wheel_portal filter builders."""
+    from veas.creative.transitions_engine import TransitionsEngine
+
+    strip_f = TransitionsEngine.build_strip_transition_filter(
+        "v0", "v1", "vx1", duration_sec=0.65, offset_sec=8.5
+    )
+    assert "xfade=transition=custom" in strip_f
+    assert "0.17+0.33" in strip_f
+
+    portal_f = TransitionsEngine.build_wheel_portal_filter(
+        "v1", "v2", "vx2", center_x=0.45, center_y=0.60, duration_sec=0.70, offset_sec=13.3
+    )
+    assert "xfade=transition=custom" in portal_f
+    assert "W*0.450" in portal_f
+    assert "H*0.600" in portal_f
