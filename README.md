@@ -9,33 +9,210 @@
 [![Python: 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
 [![FFmpeg: 5.0+](https://img.shields.io/badge/FFmpeg-5.0%2B-007808?style=for-the-badge&logo=ffmpeg&logoColor=white)](https://ffmpeg.org/)
 [![Pydantic: v2](https://img.shields.io/badge/Pydantic-v2-E92063?style=for-the-badge&logo=pydantic&logoColor=white)](https://docs.pydantic.dev/)
-[![License: Proprietary (All Rights Reserved)](https://img.shields.io/badge/License-Proprietary%20%28All%20Rights%20Reserved%29-red?style=for-the-badge)](LICENSE)
-[![Tests: 400 passing](https://img.shields.io/badge/Tests-400%20passing-2ea44f?style=for-the-badge&logo=pytest&logoColor=white)](#running-tests)
+[![Tests: pytest](https://img.shields.io/badge/Tests-pytest-2ea44f?style=for-the-badge&logo=pytest&logoColor=white)](#running-tests)
+[![License: Proprietary](https://img.shields.io/badge/License-Proprietary-red?style=for-the-badge)](LICENSE)
 
 *Decoupling **creative intent** (narrative pacing, tone, and editorial direction) from **mechanical execution** (FFmpeg filtergraphs, sample-clock drift sync, 3D LUT color transforms, audio ducking, and broadcast QC).*
 
-[Why VEAS?](#-why-veas) • [6-Tier Pipeline](#-6-tier-post-production-pipeline) • [Quick Start](#-quick-start) • [CLI Reference](#-full-cli-reference) • [Optional Extras](#-optional-extras) • [AI Agent Adapters](#-universal-ai-agent-compatibility)
+[Why VEAS?](#why-veas) • [How VEAS Works](#how-veas-works-3-ways-to-use-it) • [Quick Start](#quick-start) • [End-to-End Example](#end-to-end-example-raw-clips-to-mastered-916-reel) • [CLI Reference](#cli-reference) • [Optional Extras](#optional-extras) • [AI Agent Compatibility](#universal-ai-agent-compatibility)
 
 </div>
 
 ---
 
-## ✨ Why VEAS?
+## Why VEAS?
 
 Modeled on the deterministic 6-tier architecture of the Multi-Agent System (MAS), VEAS replaces fragile ad-hoc FFmpeg scripts with typed Pydantic v2 contracts, zero-token deterministic routing, and automated broadcast quality gates.
 
 | Guarantee | What It Means in Practice |
 | :--- | :--- |
-| 🔒 **100% Local & Air-Gapped** | Zero SaaS APIs or cloud rendering fees. Everything runs locally on host CPU/GPU (`faster-whisper`, `FFmpeg`/`FFprobe`, NumPy, SciPy). |
-| 🧠 **Out-of-Core Memory Safety** | Python never loads uncompressed 4K video frames into RAM. Audio PCM streams directly from FFmpeg pipes into compact NumPy arrays ($16\text{ kHz}$ mono $\approx 32\text{ kB/s}$). |
-| ⚡ **Lossless + Frame-Accurate Hybrid** | Pure keyframe cuts execute via `-c copy` in $< 2.0\text{s}$ with zero generational loss; transitions, color grading, ducking, and subtitles compile into single-pass `-filter_complex` graphs. |
-| 🪟 **Windows-Safe Path Sanitization** | Automatically escapes drive colons (`C\:/path/to/lut.cube`), normalizes slashes, and offloads $> 4,000$-character filtergraphs via `-filter_complex_script`. |
-| 🎯 **Zero-Token Deterministic Routing** | `veas-coordinator` dispatches specialists using boolean predicates on `HandoffBrief` (`AUDIO_SYNC`, `COLOR_GRADE`, `LITE_MODE`, `LOOK01_REEL`, etc.) — no LLM round-trips between pipeline steps. |
-| 🛡️ **Quality Control Quartet + Transition Audio QC** | Automatically audits AV sync skew ($|\Delta t| \le 20\text{ ms}$), gamut clipping ($\le 0.5\%$), loudness ($-14\text{ LUFS} \pm 0.5$), `moov` atom placement, and Earshot-style SFX peak-to-midpoint sync ($\le 40\text{ ms}$, $0$ collisions, $\le -1.0\text{ dBTP}$). |
+| **100% Local & Air-Gapped** | Zero SaaS APIs or cloud rendering fees. Everything runs locally on host CPU/GPU (`faster-whisper`, `FFmpeg`/`FFprobe`, NumPy, SciPy). |
+| **Out-of-Core Memory Safety** | Python never loads uncompressed 4K video frames into RAM. Audio PCM streams directly from FFmpeg pipes into compact NumPy arrays ($16\text{ kHz}$ mono $\approx 32\text{ kB/s}$). |
+| **Lossless + Frame-Accurate Hybrid** | Pure keyframe cuts execute via `-c copy` with zero generational loss; transitions, color grading, ducking, and subtitles compile into single-pass `-filter_complex` graphs. |
+| **Windows-Safe Path Sanitization** | Automatically escapes drive colons (`C\:/path/to/lut.cube`), normalizes slashes, and offloads $> 4,000$-character filtergraphs via `-filter_complex_script`. |
+| **Zero-Token Deterministic Routing** | `veas-coordinator` dispatches specialists using boolean predicates on `HandoffBrief` (`audio_sync`, `color_grade`, `look01_reel`, etc.) — no LLM round-trips between pipeline steps. |
+| **Quality Control Quartet + Transition Audio QC** | Automatically audits AV sync skew ($|\Delta t| \le 20\text{ ms}$), gamut clipping ($\le 0.5\%$), loudness ($-14\text{ LUFS} \pm 0.5$), `moov` atom placement, and Earshot-style SFX peak-to-midpoint sync ($\le 40\text{ ms}$, $0$ collisions, $\le -1.0\text{ dBTP}$). |
 
 ---
 
-## 🏗️ 6-Tier Post-Production Pipeline
+## How VEAS Works (3 Ways to Use It)
+
+VEAS is structured into three complementary modes depending on whether you want AI-driven multi-agent orchestration, deterministic JSON planning & QC, or instant FFmpeg command compilation:
+
+| Mode | Entry Point | What It Does | Best For |
+| :--- | :--- | :--- | :--- |
+| **1. AI IDE Agent Orchestration** | `veas plugin install` + `veas assemble` | Installs bundled skills & rules into your AI IDE (Antigravity, Cursor, Claude Code, Codex, Windsurf, Copilot, Cline) and initializes `.veas/handoffs/` `CoordinatorStateMachine` state for prompt-driven 6-tier execution. | Full natural-language post-production workflows inside your AI coding environment. |
+| **2. Standalone Planners & QC** | `veas <command>` | Deterministic Python/Pydantic v2 tools that probe media (`veas probe`), emit JSON plans (`veas build-storyline`, `veas plan-transitions`, `veas look01-reel`, `veas master-plan`), compile S-Log3 filtergraphs (`veas look01-grade`), and run broadcast QC (`veas qc`). | Scriptable pipelines, reproducible EDL/JSON planning, and automated quality gates. |
+| **3. Fast Single-Turn Compiler** | `veas-lite <command>` | Single-turn CLI (`cut`, `sync`, `caption`, `duck`) that compiles ready-to-run `ffmpeg` commands for common edits without initializing a `.veas/` workspace. | Quick one-off cuts, audio replacement, subtitle burns, and sidechain ducking. |
+
+---
+
+## Quick Start
+
+### Prerequisites
+- **Python** `>= 3.11`
+- **FFmpeg** `5.0+` on `PATH` (`ffmpeg` & `ffprobe`)
+- **uv** (recommended fast Python package manager) or **pipx**
+
+### 1. Install (Zero-Clone Recommended)
+
+Install `veas` globally without cloning the repository, install the bundled IDE skills/adapters, and verify your environment:
+
+```powershell
+# Install VEAS CLI globally from GitHub (until PyPI release is published)
+uv tool install git+https://github.com/h4xi0n/video-editor-agent-system.git
+# Or from PyPI (once published):
+# uv tool install veas
+# Or with pipx:
+# pipx install veas
+# Or include optional capability extras:
+# uv tool install "veas[ai,scenes,creative]"
+
+# Install bundled skills & IDE adapters (copies files atomically; no symlinks/junctions)
+veas plugin install --target all
+# Or target a specific IDE (antigravity, cursor, claude, codex, windsurf, copilot)
+veas plugin install --target antigravity
+veas plugin install --target cursor --workspace "C:\path\to\project" --force
+
+# Verify Python, FFmpeg/FFprobe, installed extras, and IDE plugin targets
+veas doctor
+# Or emit machine-readable JSON:
+veas doctor --json
+```
+
+<details>
+<summary><strong>Alternative: Editable Dev Install &amp; Thin Transition Wrappers (<code>install.ps1</code> / <code>install.sh</code>)</strong></summary>
+
+`install.ps1` and `install.sh` are thin transition wrappers that ensure `uv` is installed, install `veas` (`uv pip install -e ".[dev]"` when run inside a cloned repo, or `uv tool install --upgrade veas` otherwise), and delegate to `veas plugin install` + `veas doctor` (without mutating `~/.gemini/config/config.json` or creating directory junctions).
+
+<table>
+<tr>
+<th>Windows (PowerShell)</th>
+<th>Linux / macOS (Bash)</th>
+</tr>
+<tr>
+<td>
+
+```powershell
+git clone https://github.com/h4xi0n/video-editor-agent-system.git
+cd video-editor-agent-system
+.\install.ps1
+
+# Or install editable with dev dependencies:
+pip install -e ".[dev]"
+
+# Target a specific agent IDE or workspace:
+.\install.ps1 -Target claude
+.\install.ps1 -Target cursor -Workspace "C:\path\to\project" -Force
+```
+
+</td>
+<td>
+
+```bash
+git clone https://github.com/h4xi0n/video-editor-agent-system.git
+cd video-editor-agent-system
+chmod +x install.sh
+./install.sh
+
+# Or install editable with dev dependencies:
+pip install -e ".[dev]"
+
+# Target a specific agent IDE or workspace:
+./install.sh --target codex
+./install.sh --target cursor --workspace /path/to/project --force
+```
+
+</td>
+</tr>
+</table>
+
+</details>
+
+### 2. Fast Single-Turn Command Compiler (`veas-lite`)
+
+Need an instant FFmpeg command without running the full 6-tier pipeline? Each `veas-lite` command compiles and prints the exact `ffmpeg` command to run:
+
+```powershell
+# Compile lossless keyframe cut command
+veas-lite cut --in 12.5 --out 45.0 assets/raw.mp4 -o dist/cut.mp4
+
+# Compile external studio audio sync replacement command
+veas-lite sync assets/camera.mp4 assets/studio_mic.wav -o dist/synced.mp4
+
+# Compile styled subtitle burn command (supports custom multilingual fonts)
+veas-lite caption assets/video.mp4 assets/transcript.json --fonts-dir .veas/fonts/oss -o dist/captioned.mp4
+
+# Compile sidechain ducking mix command
+veas-lite duck assets/dialogue.wav assets/music.mp3 -o dist/mixed.wav
+```
+
+---
+
+## End-to-End Example: Raw Clips to Mastered 9:16 Reel
+
+This walkthrough shows how the standalone `veas` commands fit together from raw camera clips to an audited 9:16 delivery target. It is explicit about what each command does: `veas probe` and `veas qc` execute directly, `veas build-storyline` / `veas look01-reel` / `veas plan-transitions` / `veas master-plan` emit JSON plans, and `veas look01-grade` compiles an FFmpeg filtergraph command.
+
+### Step 1: Verify environment & initialize `.veas/` workspace
+
+```powershell
+veas doctor
+veas init
+```
+
+Creates `.veas/context/{assets,qc,edls}/`, `.veas/handoffs/`, `.veas/scratch/`, `.veas/schemas/`, and `dist/`.
+
+### Step 2: Inspect source media (`ffprobe` -> `MediaProbeManifest` JSON)
+
+```powershell
+veas probe assets/clip1.mp4
+```
+
+Runs `ffprobe` directly and prints a `MediaProbeManifest` JSON with container format, duration, video streams (`width`, `height`, `pixel_format`, `frame_rate`), and audio streams (`sample_rate`, `channels`).
+
+### Step 3: Plan a 5-act storyline or Look 01 beat-sync 9:16 reel
+
+Choose the planning workflow that matches your edit:
+
+```powershell
+# Option A: Synthesize a 5-act StorylinePlan & TimelineEDL from raw clips + music
+veas build-storyline --clips assets/raw_clips/ --music assets/soundtrack.mp3 --theme cinematic --output .veas/context/creative/storyline.json --edl-out .veas/context/edls/storyline.edl.json
+
+# Option B: Plan & version a Look 01 9:16 beat-sync reel (writes dist/edit.json; targets dist/look01_reel_edit_v1.mp4)
+veas look01-reel assets/clip1.mp4 assets/clip2.mp4 --audio-query "upbeat synthwave" --profile social_reel_punchy --output-dir dist
+```
+
+- `veas build-storyline` writes `.veas/context/creative/storyline.json` and `.veas/context/edls/storyline.edl.json`.
+- `veas look01-reel` writes `dist/edit.json` (`Look01EditPlan`) and reserves the next non-overwriting target filename (`dist/look01_reel_edit_v1.mp4`).
+
+### Step 4: Plan transitions, mastering gates, and optional S-Log3 grading
+
+```powershell
+# Plan opt-in beat-aware editorial transitions & SFX
+veas plan-transitions assets/clip1.mp4 assets/clip2.mp4 --enabled --editorial auto --backend auto --preset dissolve --sfx --sfx-preset whoosh_soft --output .veas/context/creative/transitions.json
+
+# Build ProductionMasterPlan & pre-delivery audit gates (-8.0 LUFS for social_reel_punchy)
+veas master-plan --profile social_reel_punchy --output .veas/context/creative/master.json
+
+# Optional: Compile Look 01 16-bit rgb48le tetrahedral S-Log3 LUT grade FFmpeg command
+veas look01-grade assets/slog3_clip.mp4 --lut-variant 65 --source-profile slog3 --json
+```
+
+### Step 5: Execute FFmpeg / AI assembly & run Quality Control Quartet
+
+Once your FFmpeg render is written to `dist/look01_reel_edit_v1.mp4` (either by running the compiled FFmpeg filtergraph or via an AI IDE agent orchestrating `veas assemble`), run the standalone broadcast QC audit:
+
+```powershell
+veas qc dist/look01_reel_edit_v1.mp4 --task-id REEL-01
+```
+
+`veas qc` executes the Quality Control Quartet (`avsync`, `color`, `loudness`, `render`) and reports per-audit status (`PASS`, `WARNING`, or `FAIL`).
+
+> **Note on `veas assemble` and `veas render`:** `veas assemble "<prompt>"` initializes `.veas/handoffs/<TASK_ID>.json` (`CoordinatorStateMachine` state) for AI IDE agent execution; `veas render <edl_file>` currently dispatches a stub echo rather than invoking FFmpeg directly.
+
+---
+
+## 6-Tier Post-Production Pipeline
 
 <div align="center">
   <img src="docs/images/veas-pipeline.jpg" alt="VEAS 6-Tier Post-Production Pipeline" width="100%" />
@@ -107,13 +284,13 @@ flowchart TD
 ```
 
 <details>
-<summary><strong>📋 View Full 6-Tier Agent Taxonomy (24 Specialists + Fast Path)</strong></summary>
+<summary><strong>View Full 6-Tier Agent Taxonomy (24 Specialists + Fast Path)</strong></summary>
 
 <br />
 
 | Tier | Agent | Role & Contract |
 | :--- | :--- | :--- |
-| **Tier 0** | `veas-coordinator` | Evaluates zero-token routing predicates (`AUDIO_SYNC`, `COLOR_GRADE`, `LITE_MODE`) and dispatches specialists. |
+| **Tier 0** | `veas-coordinator` | Evaluates zero-token routing predicates (`audio_sync`, `color_grade`, `look01_reel`, etc.) and dispatches specialists. |
 | **Tier 1** | `veas-director` | Defines narrative arc, pacing directives, emotional tone, and scene boundaries. |
 | **Tier 1** | `veas-storyteller` | Synthesizes 5-act narrative storylines (`Hook → Setup → Rising Action → Climax → Resolution`) from raw clips and music tracks (`StorylineEngine`). |
 | **Tier 1** | `veas-script` | Matches script blocks against spoken takes, selects best takes, and identifies outtakes. |
@@ -127,7 +304,7 @@ flowchart TD
 | **Tier 3** | `veas-transitions` | Plans opt-in, beat-aware transitions (`TransitionsEngine`) across Tier A FFmpeg (`xfade`/`acrossfade`, `custom` expressions, split-edits) and optional Tier B (`moderngl`/`opencv`) backends, plus `flare_leak` optical blends and peak-aligned SFX. |
 | **Tier 3** | `veas-photo-animator` | Animates still photos with Ken Burns motion presets, aspect-ratio framing, and beat-aligned durations (`PhotoToVideoEngine`). |
 | **Tier 4** | `veas-colorist` | Injects 3D LUTs, parametric tone curves, and ensures Rec.709 broadcast legal gamut. |
-| **Tier 4** | `veas-soundengineer` | Balances audio dialogue, applies sidechain ducking (`-14 dB`), and masters to EBU R128 (`-14 LUFS`). |
+| **Tier 4** | `veas-soundengineer` | Balances audio dialogue, applies sidechain ducking, and masters to EBU R128 (`-14 LUFS` / `-8.0 LUFS` punchy reel). |
 | **Tier 4** | `veas-motion` | Generates word-highlighted ASS subtitles and graphic overlays. |
 | **Tier 4** | `veas-effects` | Applies opt-in pure-FFmpeg visual finishing and motion effects (`EffectsEngine`). |
 | **Tier 4** | `veas-overlay` | Composites opt-in Picture-in-Picture, watermarks, timed lower-thirds, and blend-mode overlays (`OverlayEngine`). |
@@ -138,154 +315,58 @@ flowchart TD
 | **Tier 6** | `veas-master-reviewer` | Enforces Step 0–0o review gates; verifies QC audit reports before final signoff. |
 | **Tier 6** | `veas-documenter` | Generates immutable `RenderManifest` JSON files with SHA-256 asset checksums and changelogs. |
 | **Tier 6** | `veas-publisher` | Produces release packages, master 16:9 renders, and 9:16 vertical social reframes. |
-| **Fast** | `veas-lite` | Sub-turn single-command pipeline for instant cuts, quick audio sync, captions, and ducking. |
+| **Fast** | `veas-lite` | Sub-turn single-command FFmpeg compiler for instant cuts, quick audio sync, captions, and ducking. |
 
 </details>
 
 ---
 
-## 🚀 Quick Start
-
-### Prerequisites
-- **Python** `3.11` or `3.12`
-- **FFmpeg** `v5.0+` on `PATH` (`ffmpeg` & `ffprobe`)
-- **uv** (recommended fast Python package manager)
-
-### 1. Install (Zero-Clone Recommended)
-
-Install `veas` globally without cloning the repository using `uv` or `pipx`, then copy the bundled IDE plugins/skills and verify your environment:
-
-```powershell
-# Install VEAS CLI globally from GitHub (until PyPI release is published)
-uv tool install git+https://github.com/h4xi0n/video-editor-agent-system.git
-# Or from PyPI (once published):
-# uv tool install veas
-# Or with pipx:
-# pipx install veas
-# Or include optional capability extras:
-# uv tool install "veas[ai,scenes,creative]"
-
-# Install bundled skills & IDE adapters (copies files atomically; no symlinks/junctions)
-veas plugin install --target all
-# Or target a specific IDE (antigravity, cursor, claude, codex, windsurf, copilot)
-veas plugin install --target antigravity
-veas plugin install --target cursor --workspace "C:\path\to\project" --force
-
-# Verify Python, FFmpeg/FFprobe, installed extras, and IDE plugin targets
-veas doctor
-# Or emit machine-readable JSON:
-veas doctor --json
-
-# Cleanly remove VEAS-managed plugin files
-veas plugin uninstall --target antigravity
-```
+## CLI Reference
 
 <details>
-<summary><strong>Alternative: Thin Transition Wrappers (<code>install.ps1</code> / <code>install.sh</code>) &amp; Editable Dev Install</strong></summary>
-
-`install.ps1` and `install.sh` are thin transition wrappers that ensure `uv` is installed, install `veas` (`uv pip install -e ".[dev]"` when run inside a cloned repo, or `uv tool install --upgrade veas` otherwise), and delegate to `veas plugin install` + `veas doctor` (without mutating `~/.gemini/config/config.json` or creating directory junctions).
-
-<table>
-<tr>
-<th>Windows (PowerShell)</th>
-<th>Linux / macOS (Bash)</th>
-</tr>
-<tr>
-<td>
-
-```powershell
-git clone https://github.com/h4xi0n/video-editor-agent-system.git
-cd video-editor-agent-system
-.\install.ps1
-
-# Target a specific agent IDE or workspace:
-.\install.ps1 -Target claude
-.\install.ps1 -Target cursor -Workspace "C:\path\to\project" -Force
-```
-
-</td>
-<td>
-
-```bash
-git clone https://github.com/h4xi0n/video-editor-agent-system.git
-cd video-editor-agent-system
-chmod +x install.sh
-./install.sh
-
-# Target a specific agent IDE or workspace:
-./install.sh --target codex
-./install.sh --target cursor --workspace /path/to/project --force
-```
-
-</td>
-</tr>
-</table>
-
-</details>
-
-### 2. Fast Single-Turn Operations (`veas-lite`)
-
-Need an instant edit without running the full 6-tier pipeline?
-
-```powershell
-# Lossless keyframe cut (< 2s)
-veas-lite cut --in 12.5 --out 45.0 assets/raw.mp4 -o dist/cut.mp4
-
-# Sync camera video with external studio mic via FFT cross-correlation
-veas-lite sync assets/camera.mp4 assets/studio_mic.wav -o dist/synced.mp4
-
-# Burn word-level styled subtitles (supports custom multilingual fonts)
-veas-lite caption assets/video.mp4 assets/transcript.json --fonts-dir .veas/fonts/oss -o dist/captioned.mp4
-
-# Sidechain duck music under dialogue
-veas-lite duck assets/dialogue.wav assets/music.mp3 -o dist/mixed.wav
-```
-
-### 3. Look 01 S-Log3 Grading & Beat-Sync Reels (`veas`)
-
-```powershell
-# Initialize .veas/ workspace
-veas init
-
-# Compile Look 01 16-bit rgb48le tetrahedral S-Log3 LUT grade
-veas look01-grade assets/slog3_clip.mp4 --lut-variant 65 --source-profile slog3 --json
-
-# Plan & version a 9:16 beat-sync reel (social_reel_punchy at -8.0 LUFS)
-veas look01-reel assets/clip1.mp4 assets/clip2.mp4 --audio-query "upbeat synthwave" --profile social_reel_punchy --output-dir dist
-
-# Or run full natural-language 6-tier assembly with trend memory
-veas assemble "Create a tutorial cut: remove dead air, sync studio mic, apply filmic grade, export 16:9 and 9:16" --apply-trends --learn-trends --audio-query "ambient tech"
-```
-
----
-
-## 📖 Full CLI Reference
-
-<details>
-<summary><strong>Click to expand all 25 <code>veas</code> commands and 4 <code>veas-lite</code> commands</strong></summary>
+<summary><strong>Click to expand all <code>veas</code> and <code>veas-lite</code> commands grouped by capability</strong></summary>
 
 <br />
 
-### Full 6-Tier Assembly Mode (`veas`)
+### 1. Workspace & Diagnostics
 
 ```powershell
-# 1. Initialize VEAS workspace in current project
-veas init
+# Initialize .veas/ workspace hierarchy in target directory (default: ".")
+veas init [--path PATH]
 
-# 2. Inspect media container and streams
+# Check Python, FFmpeg/FFprobe, installed extras, and IDE plugin targets
+veas doctor [--json]
+
+# Display active VEAS workflow status
+veas status
+
+# Probe media container and streams via ffprobe (emits MediaProbeManifest JSON)
 veas probe assets/raw_take.mp4
+```
 
-# 3. Analyze a reference video for pacing, color, and motion fingerprints
+### 2. Media Analysis & Creative Planning
+
+```powershell
+# Analyze a reference video for pacing, color, and motion fingerprints
 veas analyze-reference assets/reference.mp4 --output json --style-profile --task-id CREA-01
 # Options:
 #   --output, -o [json|yaml]   Output serialization format (default: json)
 #   --style-profile            Also derive and emit CreativeStyleProfile (color grade + subtitle style)
-#   --task-id, -t TEXT         Task ID used to scope output files in .veas/context/creative/ (default: VEAS-01)
+#   --task-id, -t TEXT         Task ID used to scope output files (default: VEAS-01)
 #   --learn / --no-learn       Record reference style observation into .veas/creative/ trend memory (default: learn)
 #   --tags TEXT                Comma-separated style tags to attach to the recorded observation
 #   --global                   Also mirror sanitized observation (basename only) to ~/.veas/creative/
 
-# 4. Detect cinematic slow-motion candidates & build speed-ramp plans
+# Extract a TextStyleProfile (and optional RGBA PNG cutout) from a reference image/video
+veas analyze-text-style assets/reference.mp4 --timestamp 2.5 --bbox 100,200,400,80 --cutout-out .veas/cache/text_cutout.png --json
+# Options:
+#   --timestamp FLOAT          Frame timestamp in seconds (default: 0.0)
+#   --bbox TEXT                Optional ROI 'x,y,w,h' in pixels
+#   --cutout-out PATH          Optional path to save transparent RGBA PNG text cutout
+#   --json                     Emit TextStyleProfile JSON
+#   --output, -o PATH          Write TextStyleProfile JSON
+
+# Detect cinematic slow-motion candidates & build speed-ramp plans
 veas detect-slowmo assets/raw_clips/ --target-fps 24.0 --min-confidence 0.5 --audio-mode mute_to_music --filtergraph --output .veas/context/creative/slowmo.json
 # Options:
 #   --target-fps FLOAT                                   Target timeline FPS (default: 24.0)
@@ -297,7 +378,7 @@ veas detect-slowmo assets/raw_clips/ --target-fps 24.0 --min-confidence 0.5 --au
 #   --output, -o PATH                                    Optional file path to write SlowMotionPlan JSON
 #   --task-id, -t TEXT                                   Task ID (default: VEAS-02)
 
-# 5. Build a 5-act narrative storyline from raw clips and a music track (or --audio-query)
+# Build a 5-act narrative storyline from raw clips and a music track (or --audio-query)
 veas build-storyline --clips assets/raw_clips/ --music assets/soundtrack.mp3 --theme cinematic --output .veas/context/creative/storyline.json --edl-out .veas/context/edls/storyline.edl.json
 # Options:
 #   --clips PATH                 Video clip file or directory path (required, repeatable)
@@ -311,15 +392,19 @@ veas build-storyline --clips assets/raw_clips/ --music assets/soundtrack.mp3 --t
 #   --output, -o PATH            Optional file path to write StorylinePlan JSON
 #   --edl-out PATH               Optional file path to write compiled TimelineEDL JSON
 #   --task-id, -t TEXT           Task ID (default: VEAS-02)
+```
 
-# 6. Plan opt-in beat-aware xfade/acrossfade transitions across video clips
+### 3. Transitions, Effects, Overlays, Crop & Mastering
+
+```powershell
+# Plan opt-in beat-aware xfade/acrossfade transitions across video clips
 veas plan-transitions assets/clip1.mp4 assets/clip2.mp4 --enabled --editorial auto --backend auto --preset dissolve --duration 0.5 --sfx --sfx-preset whoosh_soft --output .veas/context/creative/transitions.json
 # Options:
 #   --enabled / --disabled       Opt-in gate for transitions (default: disabled)
-#   --editorial [auto|uniform]   Editorial cut-boundary mode: uniform transitions or auto editorial classification (default: uniform)
+#   --editorial [auto|uniform]   Editorial cut-boundary mode (default: uniform)
 #   --backend [auto|ffmpeg|moderngl|opencv]
-#                                Transition synthesis backend: Tier A FFmpeg or optional Tier B ModernGL/OpenCV (default: auto)
-#   --preset TEXT                Curated xfade preset name (default: dissolve; 18 presets including flare_leak & gl-transitions)
+#                                Transition synthesis backend (default: auto)
+#   --preset TEXT                Curated xfade preset name (default: dissolve)
 #   --duration FLOAT             Optional transition duration in seconds
 #   --beats PATH                 Optional JSON file with beat timestamps
 #   --sfx / --no-sfx             Opt-in transition SFX synthesis/mixing (default: no-sfx)
@@ -332,7 +417,7 @@ veas plan-transitions assets/clip1.mp4 assets/clip2.mp4 --enabled --editorial au
 #   --output, -o PATH            Optional file path to write TransitionPlan JSON
 #   --task-id, -t TEXT           Task ID (default: VEAS-03)
 
-# 6a. Classify cut boundaries into hard cuts, J/L split-edits, and stylized transitions
+# Classify cut boundaries into hard cuts, J/L split-edits, and stylized transitions
 veas decide-transitions assets/clip1.mp4 assets/clip2.mp4 --enabled --editorial auto --backend auto --beats .veas/context/creative/beats.json --output .veas/context/creative/editorial_transitions.json
 # Options:
 #   --enabled / --disabled       Opt-in gate for editorial transitions (default: disabled)
@@ -352,13 +437,10 @@ veas decide-transitions assets/clip1.mp4 assets/clip2.mp4 --enabled --editorial 
 #   --output, -o PATH            Optional file path to write TransitionPlan JSON
 #   --task-id, -t TEXT           Task ID (default: VEAS-04)
 
-# 6b. Download and cache a CC0/PDM transition sound effect from Openverse
-veas fetch-sfx "whoosh transition" --cache-dir .veas/sfx_cache
-# Options:
-#   --cache-dir PATH             Cache directory for downloaded CC0/PDM SFX (default: .veas/sfx_cache)
-#   --json                       Emit result metadata as JSON
+# Download and cache a CC0/PDM transition sound effect from Openverse
+veas fetch-sfx "whoosh transition" --cache-dir .veas/sfx_cache [--json]
 
-# 7. Plan opt-in pure-FFmpeg visual finishing and motion effects
+# Plan opt-in pure-FFmpeg visual finishing and motion effects
 veas plan-effects --effect film_grain --effect vignette --intensity 0.5 --output .veas/context/creative/effects.json
 # Options:
 #   --effect, -e TEXT            Effect preset name (repeatable)
@@ -369,7 +451,7 @@ veas plan-effects --effect film_grain --effect vignette --intensity 0.5 --output
 #   --output, -o PATH            Optional file path to write EffectsPlan JSON
 #   --task-id, -t TEXT           Task ID (default: VEAS-03)
 
-# 8. Conditionally analyze aspect ratio and subject focus for smart reframing
+# Conditionally analyze aspect ratio and subject focus for smart reframing
 veas analyze-crop assets/raw_take.mp4 --target-ar 9:16 --tolerance 0.02 --sample-fps 2.0 --output .veas/context/creative/crop.json
 # Options:
 #   --target-ar TEXT             Target aspect ratio (e.g. 9:16, 4:5, 1:1, 16:9) (default: 9:16)
@@ -378,7 +460,7 @@ veas analyze-crop assets/raw_take.mp4 --target-ar 9:16 --tolerance 0.02 --sample
 #   --json                       Emit raw CropAnalysisResult JSON to stdout
 #   --output, -o PATH            Optional file path to write CropAnalysisResult JSON
 
-# 9. Plan opt-in still-photo Ken Burns animation and aspect-ratio framing
+# Plan opt-in still-photo Ken Burns animation and aspect-ratio framing
 veas plan-photos assets/photo1.jpg assets/photo2.png --motion zoom_in --framing blur_pillarbox --duration 4.0 --output .veas/context/creative/photos.json
 # Options:
 #   --enabled / --disabled       Opt-in gate (auto-enabled when photo paths are passed)
@@ -396,7 +478,7 @@ veas plan-photos assets/photo1.jpg assets/photo2.png --motion zoom_in --framing 
 #   --output, -o PATH            Optional file path to write PhotoPlan JSON
 #   --task-id, -t TEXT           Task ID (default: VEAS-04)
 
-# 10. Plan opt-in PiP, watermark, timed lower-third, and blend-mode overlays
+# Plan opt-in PiP, watermark, timed lower-third, and blend-mode overlays
 veas plan-overlays --pip assets/cam.mp4 --watermark assets/logo.png --lower-third "Host Name" --blend-fx assets/flare.mp4 --position bottom_right --opacity 0.9 --output .veas/context/creative/overlays.json
 # Options:
 #   --enabled / --disabled       Opt-in gate (auto-enabled if any overlay is passed)
@@ -415,8 +497,8 @@ veas plan-overlays --pip assets/cam.mp4 --watermark assets/logo.png --lower-thir
 #   --output, -o PATH            Optional file path to write OverlayPlan JSON
 #   --task-id, -t TEXT           Task ID (default: VEAS-04)
 
-# 11. Build a ProductionMasterPlan and run pre-delivery quality gates
-veas master-plan --preset social_1080p --sharpen --cas --output .veas/context/creative/master.json
+# Build a ProductionMasterPlan and run pre-delivery quality gates
+veas master-plan --profile social_1080p --sharpen --cas --output .veas/context/creative/master.json
 # Options:
 #   --profile, --preset [social_1080p|social_reel_punchy|web_4k|cinema_master|prores_hq]
 #                                Mastering output preset (default: social_1080p)
@@ -429,51 +511,61 @@ veas master-plan --preset social_1080p --sharpen --cas --output .veas/context/cr
 #   --json                       Emit raw ProductionMasterPlan JSON to stdout
 #   --output, -o PATH            Optional file path to write ProductionMasterPlan JSON
 #   --task-id, -t TEXT           Task ID (default: VEAS-04)
+```
 
-# 12. Manage Creative Trend & Style Memory (show, rebuild, reset)
+### 4. Look 01 & Assets (`fonts`, `luts`, `trends`, `discover-audio`)
+
+```powershell
+# Compile Look 01 16-bit rgb48le tetrahedral S-Log3 grading filtergraph command
+veas look01-grade assets/slog3_clip.mp4 [--lut-variant 65|33] [--source-profile slog3] [--comparison-still PATH] [--json]
+
+# Plan & persist a versioned Look 01 beat-sync 9:16 reel (edit.json + _edit_vN.mp4 target)
+veas look01-reel assets/clip1.mp4 assets/clip2.mp4 [--music PATH] [--audio-query TEXT] [--cc0-only] [--cookies-from-browser TEXT] [--project look01_reel] [--preset look01_slog3|none] [--editorial beat_sync_reel|default] [--profile social_reel_punchy|social_1080p] [--output-dir dist] [--json]
+
+# Discover and cache trending or CC0/PDM audio tracks into .veas/audio_cache/
+veas discover-audio "upbeat electronic" [--cc0-only] [--allow-instagram-api] [--cookies-from-browser chrome] [--cache-dir PATH] [--json]
+
+# Manage Creative Trend & Style Memory (show, rebuild, reset)
 veas trends show [--json] [--global]
 veas trends rebuild [--alpha 0.25] [--global]
 veas trends reset [--hard] [--global]
 
-# 13. Manage OSS & personal-use multilingual fonts (Malayalam, Hindi, Latin)
+# Manage OSS & personal-use multilingual fonts (Malayalam, Hindi, Latin)
 veas fonts list [--script ml|hi|en|multi] [--fonts-dir PATH] [--json]
 veas fonts fetch "Noto Sans Malayalam" [--fonts-dir PATH] [--json]
 veas fonts scan-personal [--fonts-dir PATH] [--json]
 
-# 14. Manage OSS, personal-use, and synthesized 3D LUTs (.cube/.3dl)
+# Manage OSS, personal-use, and synthesized 3D LUTs (.cube/.3dl)
 veas luts list [--category film_stock|filmic_tone|log_to_rec709|mood|personal] [--luts-dir PATH] [--json]
 veas luts fetch <name> [--luts-dir PATH] [--json]
 veas luts generate-moods [--luts-dir PATH] [--overwrite] [--json]
 veas luts scan-personal [--luts-dir PATH] [--json]
+```
 
-# 15. Extract a TextStyleProfile (and optional RGBA PNG cutout) from a reference frame
-veas analyze-text-style assets/reference.mp4 --timestamp 2.5 --bbox 100,200,400,80 --cutout-out .veas/cache/text_cutout.png --json
+### 5. Assembly & Quality Control
 
-# 16. Compile Look 01 16-bit tetrahedral S-Log3 grading filtergraph or plan a beat-sync 9:16 reel
-veas look01-grade assets/slog3_clip.mp4 --lut-variant 65 --source-profile slog3 --json
-veas look01-reel assets/clip1.mp4 assets/clip2.mp4 --audio-query "upbeat synthwave" --profile social_reel_punchy --output-dir dist
+```powershell
+# Initialize CoordinatorStateMachine handoff state for AI IDE 6-tier orchestration
+veas assemble "Create a tutorial cut: remove dead air, sync studio mic, apply filmic grade, export 16:9 and 9:16" [--task-id VEAS-01] [--apply-trends] [--trend-weight 0.30] [--learn-trends] [--global] [--audio-query "ambient tech"]
 
-# 17. Discover and cache trending or CC0/PDM audio tracks
-veas discover-audio "upbeat electronic" [--cc0-only] [--allow-instagram-api] [--cookies-from-browser chrome] [--json]
+# Dispatch render for an EDL JSON specification (stub dispatch echo)
+veas render .veas/context/edls/storyline.edl.json
 
-# 18. Assemble complete video project with natural language prompt
-veas assemble "Create a tutorial cut: remove dead air, sync studio mic, apply filmic grade, export 16:9 and 9:16" --apply-trends --learn-trends --audio-query "ambient tech"
+# Run standalone Quality Control Quartet audit on a rendered media file
+veas qc dist/master.mp4 [--task-id QC-AUDIT]
+```
 
-# 19. Run standalone Quality Control Quartet audit
-veas qc dist/master.mp4
+### 6. Plugin Management
 
-# 20. Check workspace workflow status
-veas status
-
-# 21. Check Python, FFmpeg/FFprobe, installed extras, and IDE plugin targets
-veas doctor [--json]
-
-# 22. Install or uninstall bundled VEAS IDE plugins & skills (zero-clone)
+```powershell
+# Install bundled VEAS IDE plugins & skills (zero-clone atomic copy)
 veas plugin install [--target antigravity|cursor|claude|codex|windsurf|copilot|all] [--workspace PATH] [--force]
+
+# Uninstall VEAS-managed plugin files and version stamps
 veas plugin uninstall [--target antigravity|cursor|claude|codex|windsurf|copilot|all] [--workspace PATH]
 ```
 
-### Fast Single-Turn Mode (`veas-lite`)
+### 7. Fast Single-Turn Mode (`veas-lite`)
 
 ```powershell
 veas-lite cut --in 12.5 --out 45.0 assets/raw.mp4 -o dist/cut.mp4
@@ -486,40 +578,36 @@ veas-lite duck assets/dialogue.wav assets/music.mp3 -o dist/mixed.wav
 
 ---
 
-## 🧩 Optional Extras
+## Optional Extras
 
 <details>
 <summary><strong>Click to expand all 10 modular <code>pip install -e ".[extra]"</code> capability groups</strong></summary>
 
 <br />
 
-Install only the capability groups your workflow needs:
+Install only the capability groups your workflow needs (for example `uv tool install "veas[ai,scenes,creative]"` or `pip install -e ".[ai,scenes,creative]"`):
 
 | Extra | Packages | Capability |
 | :--- | :--- | :--- |
 | `ai` | `faster-whisper>=1.0.0` | Local word-level speech transcription |
 | `scenes` | `scenedetect>=0.6.0` | Content-aware visual shot detection |
-| `creative` | `scenedetect[opencv]`, `librosa`, `scikit-image`, `scikit-learn` | Reference analysis, beat-synced pacing, style transfer & trend clustering |
+| `creative` | `scenedetect[opencv]>=0.6.3,<0.7`, `librosa>=0.10.0`, `scikit-image>=0.21.0`, `scikit-learn>=1.3.0` | Reference analysis, beat-synced pacing, style transfer & trend clustering |
 | `gpu` | `moderngl>=5.10.0` | Tier B headless GLSL transition shaders + bundled MIT `gl-transitions` |
 | `fonts` | `skia-python>=87.5`, `pillow>=10.0.0` | Multilingual & Indic (`ml`/`hi`) RGBA PNG text rendering |
 | `color` | `colour-science>=0.4.4`, `pillow-lut>=1.0.1` | Color science & 3D `.cube` LUT synthesis |
 | `segmentation` | `rembg>=2.0.50`, `pillow>=10.0.0` | Subject cut-out overlays & background segmentation |
-| `audio` | `yt-dlp`, `ytmusicapi`, `shazamio` | Trending audio discovery & acoustic identification |
+| `audio` | `yt-dlp>=2024.10.0`, `ytmusicapi>=1.8.0`, `shazamio>=0.7.0` | Trending audio discovery & acoustic identification |
 | `social` | `instagrapi>=2.1.0` | Opt-in Instagram trending audio lookup |
 | `dev` | `pytest>=8.0.0`, `pytest-cov>=5.0.0`, `ruff>=0.4.0` | Test suite & linting |
-
-```bash
-pip install -e ".[ai,scenes,creative]"
-```
 
 </details>
 
 ---
 
-## 🎨 Creative Intelligence Modules (`veas/creative/`)
+## Creative Intelligence Modules (`veas/creative/`)
 
 <details>
-<summary><strong>Click to expand Creative Intelligence architecture & 8 Cinematic Mood Profiles</strong></summary>
+<summary><strong>Click to expand Creative Intelligence architecture &amp; 8 Cinematic Mood Profiles</strong></summary>
 
 <br />
 
@@ -561,7 +649,7 @@ Supplying a reference clip allows VEAS to extract visual rhythm, acoustic cadenc
 
 ---
 
-## 🤖 Universal AI Agent Compatibility
+## Universal AI Agent Compatibility
 
 <details>
 <summary><strong>Click to expand supported AI IDEs, adapters, and Project Structure</strong></summary>
@@ -597,7 +685,7 @@ VEAS/
 ├── rules/            # Universal agent rules (AGENTS.md)
 ├── assets/           # Plugin logo (logo.svg)
 ├── docs/images/      # README visual assets
-├── tests/            # Unit & integration tests (incl. test_distribution.py)
+├── tests/            # Unit & integration test suite
 ├── plugin.json       # Antigravity plugin manifest
 ├── install.ps1       # Windows thin transition wrapper -> uv + veas plugin install
 ├── install.sh        # Linux / macOS thin transition wrapper -> uv + veas plugin install
@@ -608,9 +696,9 @@ VEAS/
 
 ---
 
-## 🧪 Running Tests
+## Running Tests
 
-VEAS includes a comprehensive **400-test suite** across 35 test modules covering all architectural layers:
+VEAS includes a comprehensive unit and integration test suite covering all architectural layers:
 
 ```powershell
 # Run full test suite with coverage
@@ -623,7 +711,7 @@ ruff format --check .
 
 ---
 
-## 📄 License
+## License
 
 **Proprietary — All Rights Reserved.**
 
