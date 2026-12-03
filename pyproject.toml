@@ -10,7 +10,7 @@ readme = "README.md"
 authors = [
     { name = "h4xi0n" }
 ]
-license = { text = "MIT" }
+license = { text = "Proprietary" }
 requires-python = ">=3.11"
 dependencies = [
     "pydantic>=2.7.0",

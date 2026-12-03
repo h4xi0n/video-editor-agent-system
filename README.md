@@ -9,7 +9,7 @@
 [![Python: 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
 [![FFmpeg: 5.0+](https://img.shields.io/badge/FFmpeg-5.0%2B-007808?style=for-the-badge&logo=ffmpeg&logoColor=white)](https://ffmpeg.org/)
 [![Pydantic: v2](https://img.shields.io/badge/Pydantic-v2-E92063?style=for-the-badge&logo=pydantic&logoColor=white)](https://docs.pydantic.dev/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue?style=for-the-badge)](LICENSE)
+[![License: Proprietary (All Rights Reserved)](https://img.shields.io/badge/License-Proprietary%20%28All%20Rights%20Reserved%29-red?style=for-the-badge)](LICENSE)
 [![Tests: 384 passing](https://img.shields.io/badge/Tests-384%20passing-2ea44f?style=for-the-badge&logo=pytest&logoColor=white)](#running-tests)
 
 *Decoupling **creative intent** (narrative pacing, tone, and editorial direction) from **mechanical execution** (FFmpeg filtergraphs, sample-clock drift sync, 3D LUT color transforms, audio ducking, and broadcast QC).*
@@ -577,3 +577,11 @@ pytest tests/ -v --cov=veas --cov-report=term-missing
 ruff check .
 ruff format --check .
 ```
+
+---
+
+## 📄 License
+
+**Proprietary — All Rights Reserved.**
+
+Copyright © 2026 h4xi0n. Use, copying, modification, distribution, sublicensing, or sale of this software without prior written permission from the copyright holder is strictly prohibited. See [LICENSE](LICENSE) for full terms.
