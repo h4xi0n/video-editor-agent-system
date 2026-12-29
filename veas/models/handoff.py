@@ -89,3 +89,6 @@ class HandoffBrief(BaseModel):
 
     # VEAS-07 Trending Audio Discovery
     audio_query: Optional[str] = None
+
+    # VEAS-08 Screenwriter & Scriptwriter routing flag
+    scriptwrite: bool = False

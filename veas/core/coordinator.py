@@ -52,6 +52,8 @@ def evaluate_routing_predicates(handoff: HandoffBrief) -> str:
 
         If no specialized flag is enabled, falls back to `handoff.target_agent`.
     """
+    if handoff.scriptwrite:
+        return "veas-script"
     if handoff.slow_motion:
         return "veas-slowmo-master"
     if handoff.storyline_build:
