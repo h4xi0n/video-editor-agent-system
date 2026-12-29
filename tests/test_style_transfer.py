@@ -1,5 +1,7 @@
 """Unit tests for StyleTransfer."""
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -249,3 +251,97 @@ class TestTrendBlending:
             assert cube_path.suffix == ".cube"
             assert "LUT_3D_SIZE 33" in cube_path.read_text(encoding="utf-8")
             assert warning is None
+
+
+def test_design_moody_grade_three_luma_tiers_and_qc_bounds() -> None:
+    """VEAS-01 #3C: 3-tier colorimetric moody grade and QC bound validation."""
+    from veas.models.creative import ClipColorMetrics
+
+    st = StyleTransfer()
+
+    bright = st.design_moody_grade(
+        ClipColorMetrics(
+            mean_luma=155.0, p5_luma=20.0, p95_luma=215.0, luma_spread=195.0, mean_sat=110.0, p95_sat=180.0
+        )
+    )
+    assert bright.category == "bright_high_luma"
+    assert bright.brightness == pytest.approx(-0.065)
+    assert bright.contrast == pytest.approx(0.9)
+    assert bright.saturation == pytest.approx(0.79)
+    assert "curves=all='0/0.04 0.5/0.48 1/0.89'" in bright.ffmpeg_filter
+    assert "rs=-0.02:gs=0.0:bs=0.04:rm=-0.01" in bright.ffmpeg_filter
+
+    mid = st.design_moody_grade(
+        ClipColorMetrics(
+            mean_luma=110.0, p5_luma=15.0, p95_luma=190.0, luma_spread=175.0, mean_sat=72.5, p95_sat=140.0
+        )
+    )
+    assert mid.category == "balanced_mid_luma"
+    assert mid.brightness == pytest.approx(-0.03)
+    assert mid.contrast == pytest.approx(0.93)
+    assert mid.saturation == pytest.approx(0.84)
+    assert "curves=all='0/0.045 0.5/0.49 1/0.91'" in mid.ffmpeg_filter
+
+    dark = st.design_moody_grade(
+        ClipColorMetrics(
+            mean_luma=45.0, p5_luma=12.0, p95_luma=102.0, luma_spread=90.0, mean_sat=72.5, p95_sat=130.0
+        )
+    )
+    assert dark.category == "dark_night_indoor"
+    assert dark.brightness == pytest.approx(0.01)
+    assert dark.contrast == pytest.approx(0.945)
+    assert dark.saturation == pytest.approx(0.87)
+    assert "curves=all='0/0.055 0.25/0.27 0.5/0.51 1/0.93'" in dark.ffmpeg_filter
+
+    assert (
+        st.validate_moody_grade_bounds(
+            post_p5_luma=12.0,
+            post_p95_luma=230.0,
+            shadow_crushing_ratio=0.001,
+            highlight_clipping_ratio=0.002,
+        )
+        == []
+    )
+    violations = st.validate_moody_grade_bounds(
+        post_p5_luma=8.0,
+        post_p95_luma=248.0,
+        shadow_crushing_ratio=0.01,
+        highlight_clipping_ratio=0.01,
+    )
+    assert len(violations) == 4
+
+
+def test_analyze_clip_color_metrics_mocked(monkeypatch, tmp_path: Path) -> None:
+    """VEAS-01 #3C: analyze_clip_color_metrics decodes sampled PNGs and builds ClipColorMetrics."""
+    import io
+
+    from PIL import Image
+
+    buf = io.BytesIO()
+    img_arr = np.full((8, 8, 3), 128, dtype=np.uint8)
+    img_arr[:, :4, 0] = 200
+    Image.fromarray(img_arr).save(buf, format="PNG")
+    png_bytes = buf.getvalue()
+
+    cmds = []
+
+    def fake_check_output(cmd, **_kw):
+        if "-filters" in cmd:
+            return "Filters:\n ... colorspace V->V\n"
+        cmds.append(cmd)
+        return png_bytes
+
+    monkeypatch.setattr("subprocess.check_output", fake_check_output)
+    metrics = StyleTransfer().analyze_clip_color_metrics(
+        tmp_path / "hdr.mov",
+        in_point_sec=1.0,
+        out_point_sec=5.0,
+        transpose=1,
+        is_hdr=True,
+    )
+    assert len(cmds) == 3
+    assert "-display_rotation:v:0" in cmds[0]
+    assert "transpose=1" in " ".join(cmds[0])
+    assert "colorspace=all=bt709:iall=bt2020:fast=0" in " ".join(cmds[0])
+    assert metrics.mean_luma > 100.0
+    assert metrics.mean_sat > 0.0

@@ -1,6 +1,7 @@
-"""Hardware encoder auto-detection and profile configuration."""
+"""Hardware encoder auto-detection, filter probing, and profile configuration."""
 
 import platform
+import re
 import shutil
 import subprocess
 from typing import List, Optional
@@ -112,3 +113,48 @@ def detect_hardware_encoders() -> HardwareProfile:
         hwaccel=None,
         extra_args=["-crf", "20", "-preset", "medium"],
     )
+
+
+def ffmpeg_has_filter(filter_name: str, *, ffmpeg_bin: Optional[str] = None) -> bool:
+    """Return True if the resolved FFmpeg binary supports ``filter_name``."""
+    bin_path = ffmpeg_bin or shutil.which("ffmpeg")
+    if not bin_path or not filter_name:
+        return False
+    try:
+        output = subprocess.check_output(
+            [bin_path, "-hide_banner", "-filters"],
+            stderr=subprocess.STDOUT,
+            text=True,
+            timeout=5,
+        )
+    except Exception:
+        return False
+    if isinstance(output, bytes):
+        output = output.decode("utf-8", errors="replace")
+    if not isinstance(output, str):
+        return False
+    pattern = rf"(?m)^\s*(?:[TSC\.]{{3}}\s+)?{re.escape(filter_name)}(?:\s|$)"
+    return bool(re.search(pattern, output))
+
+
+def build_hdr_to_sdr_filter(
+    *,
+    ffmpeg_bin: Optional[str] = None,
+    has_zscale: Optional[bool] = None,
+) -> str:
+    """Build HDR-to-SDR tone-mapping filter with automatic ``zscale`` fallback.
+
+    Uses ``zscale`` + Mobius tonemapping when ``libzimg`` is compiled into FFmpeg,
+    falling back to ``colorspace=all=bt709:iall=bt2020:fast=0`` otherwise.
+    """
+    zscale_ok = (
+        has_zscale
+        if has_zscale is not None
+        else ffmpeg_has_filter("zscale", ffmpeg_bin=ffmpeg_bin)
+    )
+    if zscale_ok:
+        return (
+            "zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,"
+            "tonemap=tonemap=mobius:param=0.3:desat=0.1,zscale=t=bt709:m=bt709:r=tv"
+        )
+    return "colorspace=all=bt709:iall=bt2020:fast=0"

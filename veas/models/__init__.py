@@ -6,7 +6,11 @@ from typing import List, Optional
 
 from veas.models.creative import (
     AcrossfadeCurve,
+    AnamorphicFlareCue,
     AudioProfile,
+    BeatGridSegmentSpec,
+    BeatGridTransitionSpec,
+    ClipColorMetrics,
     ClipProfile,
     ColorGradeProfile,
     CreativeStyleProfile,
@@ -22,11 +26,13 @@ from veas.models.creative import (
     FontCatalogEntry,
     FontClass,
     FontLicenseTier,
+    LumaCategory,
     LutCatalogEntry,
     LutCategory,
     LutLicenseTier,
     MasteringPreset,
     MasteringPresetName,
+    MoodyGradeSpec,
     MotionProfile,
     MusicStructure,
     MusicZone,
@@ -193,6 +199,12 @@ __all__ = [
     "TrendDelta",
     "StyleArchetype",
     "CreativeTrendProfile",
+    "LumaCategory",
+    "ClipColorMetrics",
+    "MoodyGradeSpec",
+    "AnamorphicFlareCue",
+    "BeatGridSegmentSpec",
+    "BeatGridTransitionSpec",
     # Helper
     "export_schemas",
 ]

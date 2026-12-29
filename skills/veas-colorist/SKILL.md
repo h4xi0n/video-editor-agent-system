@@ -28,6 +28,17 @@ DONE
 ```
 
 
+## Perceptual Linear-Light Color Science (HDR & SDR)
+- **Linear-light HDR-to-SDR tone-mapping** (prevents clipped highlights and unnatural color shifts):
+  `zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=mobius:param=0.3:desat=0.1,zscale=t=bt709:m=bt709:r=tv,format=yuv420p`
+- **Natural filmic grading** (avoids heavy/artificial color casts):
+  - Gentle S-curve: `curves=all='0/0 0.25/0.24 0.5/0.51 0.75/0.77 1/1'`
+  - Natural saturation: `eq=contrast=1.04:saturation=1.06:brightness=0.0`
+  - Skin-tone-safe warmth: `colorbalance=rs=0.01:gs=0.0:bs=-0.01:rh=0.01:gh=0.01:bh=-0.01`
+- **Combined FFmpeg filter strings:**
+  - **HDR clips:** `zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=mobius:param=0.3:desat=0.1,zscale=t=bt709:m=bt709:r=tv,curves=all='0/0 0.25/0.24 0.5/0.51 0.75/0.77 1/1',eq=contrast=1.04:saturation=1.06:brightness=0.0,colorbalance=rs=0.01:gs=0.0:bs=-0.01:rh=0.01:gh=0.01:bh=-0.01,format=yuv420p`
+  - **SDR clips:** `curves=all='0/0 0.25/0.24 0.5/0.51 0.75/0.77 1/1',eq=contrast=1.04:saturation=1.06:brightness=0.0,colorbalance=rs=0.01:gs=0.0:bs=-0.01:rh=0.01:gh=0.01:bh=-0.01,format=yuv420p`
+
 ## Look 01 S-Log3 Preset (`look01_slog3`)
 - Bundled LUTs in `veas/creative/luts/`: `Look01_TealOrange_Master_SLog3_65.cube` (master) and `Look01_TealOrange_Master_SLog3_33.cube` (lightweight).
 - Uses 16-bit `rgb48le` tetrahedral `lut3d` chain (`scale=in_range=tv:in_color_matrix=bt709:flags=lanczos,format=rgb48le,lut3d=file=...:interp=tetrahedral,format=rgb24,vignette=PI/8,format=yuv420p,noise=c0s=4:c0f=t`), auto-rotation preserved, and `check_slog3_profile()` warning for non-S-Log3 footage.

@@ -631,6 +631,11 @@ Supplying a reference clip allows VEAS to extract visual rhythm, acoustic cadenc
 - **Photo-to-Video Animator (`PhotoToVideoEngine`)** (`veas/creative/photo_engine.py`): 5 Ken Burns presets (`zoom_in`, `zoom_out`, `pan_left`, `pan_right`, `static_clean`), `blur_pillarbox` vs. `crop_fill`, and beat-aligned durations.
 - **Overlay Engine (`OverlayEngine`)** (`veas/creative/overlay_engine.py`): Picture-in-Picture (`pip`), watermarks (`watermark`), timed lower-thirds (`lower_third`), blend-mode overlays (`screen`, `overlay`, `lighten`, `add`, `multiply`), PNG text overlays, and optional `[segmentation]` `rembg` subject cut-out ride-ins.
 - **Production Master (`ProductionMaster`)** (`veas/creative/production_master.py`): 5 `MASTERING_PRESETS` (`social_1080p`, `social_reel_punchy`, `web_4k`, `cinema_master`, `prores_hq`), BT.709 color tagging, `highpass` + `loudnorm` + `alimiter`, optional `cas`/`unsharp`, and `audit_edl()` quality gates.
+- **Silence & Dead-Air Jump-Cut Engine (`veas cut-silence`)** (`veas/creative/silence_cutter.py`): Detects dead-air intervals via FFmpeg `silencedetect` and emits frame-accurate jump-cut `TimelineSegment` lists.
+- **NLE Interchange Export — FCPXML (`veas export-fcpxml`)** (`veas/engine/fcpxml.py`, `TimelineEDL.to_fcpxml()`): Exports `TimelineEDL` timelines to Final Cut Pro / DaVinci Resolve FCPXML v1.10.
+- **Proxy / Draft Render Mode (`DraftProfile`)** (`veas/engine/filtergraph.py`): `draft=True` in `compile_timeline_filtergraph` downscales output, switches to fast presets, and skips heavy finishing passes for rapid previewing.
+- **Word-Level Kinetic ASS Subtitles (`generate_karaoke_ass`)** (`veas/creative/text_renderer.py`): Generates `\k` / `\kf` karaoke-timed ASS subtitle events from word-level transcripts.
+- **Beat-Locked Energy-Curve & Speed-Ramp Snapping** (`veas/creative/pacing_engine.py`, `veas/creative/slowmo_master.py`): `compute_energy_curve`, `segment_energy_phases`, and `snap_speed_ramp_to_beats` align energy phases and speed-ramp keyframes to musical beats.
 
 #### 8 Cinematic Mood Profiles
 

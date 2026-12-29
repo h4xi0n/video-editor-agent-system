@@ -2,19 +2,22 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
-from veas.creative.font_manager import FontManager, detect_scripts, has_indic_script
+from veas.creative.font_manager import FontError, FontManager, detect_scripts, has_indic_script
 from veas.creative.text_renderer import TextRenderer
 from veas.models.creative import (
     OverlayDirective,
     OverlayPlan,
     OverlayType,
+    TextStyleProfile,
 )
+from veas.utils.hardware import ffmpeg_has_filter
 from veas.utils.paths import sanitize_ffmpeg_filter_path
 
 
@@ -25,11 +28,26 @@ class MissingDependencyError(RuntimeError):
 DEFAULT_Z_ORDER: Dict[OverlayType, int] = {
     "blend_fx": 0,
     "bw_band": 0,
+    "bw_mask": 0,
     "pip": 1,
     "cutout_ride_in": 1,
     "lower_third": 2,
     "watermark": 3,
 }
+
+_SYSTEM_DISPLAY_FONTS: Tuple[Tuple[str, int], ...] = (
+    ("/System/Library/Fonts/MarkerFelt.ttc", 1),
+    ("/System/Library/Fonts/Supplemental/ChalkboardSE.ttc", 2),
+    ("/System/Library/Fonts/HelveticaNeue.ttc", 0),
+    ("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 0),
+)
+
+_SYSTEM_SANS_FONTS: Tuple[Tuple[str, int], ...] = (
+    ("/System/Library/Fonts/Avenir Next.ttc", 5),
+    ("/System/Library/Fonts/HelveticaNeue.ttc", 0),
+    ("/System/Library/Fonts/Supplemental/Arial.ttf", 0),
+    ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 0),
+)
 
 _BLEND_MODE_MAP: Dict[str, str] = {
     "screen": "screen",
@@ -52,52 +70,164 @@ class OverlayEngine:
         self,
         font_manager: Optional[FontManager] = None,
         text_renderer: Optional[TextRenderer] = None,
+        *,
+        has_drawtext: Optional[bool] = None,
+        auto_pillow_fallback: bool = False,
     ) -> None:
         self.font_manager = font_manager
         self.text_renderer = text_renderer
+        self.has_drawtext = has_drawtext
+        self.auto_pillow_fallback = auto_pillow_fallback
+
+    def _should_fallback_to_pillow(self) -> bool:
+        if self.has_drawtext is False:
+            return True
+        if self.has_drawtext is True:
+            return False
+        if self.auto_pillow_fallback:
+            return not ffmpeg_has_filter("drawtext")
+        return False
+
+    @staticmethod
+    def _find_system_font_path(candidates: Sequence[Tuple[str, int]]) -> Optional[Tuple[Path, int]]:
+        for raw_path, idx in candidates:
+            p = Path(raw_path)
+            if p.is_file():
+                return p, idx
+        return None
 
     def prepare_directive(self, directive: OverlayDirective) -> OverlayDirective:
-        """Render Indic or styled lower-third text to a cached RGBA PNG when required."""
+        """Render Indic, styled, fallback lower-third, or bw_mask assets to cached PNGs."""
+        if directive.overlay_type == "bw_mask":
+            if directive.source_path is not None:
+                return directive
+            tr = self.text_renderer or TextRenderer()
+            cache_dir = tr.cache_dir
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            key = hashlib.sha256(
+                f"bw_mask|{directive.text or ''}|{directive.font_path or ''}".encode("utf-8")
+            ).hexdigest()[:16]
+            mask_path = cache_dir / f"bw_mask_{key}.png"
+            shadow_path = cache_dir / f"bw_shadow_{key}.png"
+            if not (mask_path.is_file() and shadow_path.is_file()):
+                self.generate_frosted_text_mask_assets(
+                    directive.text or "",
+                    mask_path,
+                    shadow_path,
+                    font_path=Path(directive.font_path) if directive.font_path else None,
+                )
+            return directive.model_copy(
+                update={
+                    "source_path": str(mask_path),
+                    "shadow_path": str(shadow_path),
+                    "render_as_png": True,
+                }
+            )
+
         if directive.overlay_type != "lower_third" or directive.source_path is not None:
             return directive
 
         combined_text = f"{directive.text or ''} {directive.subtitle_text or ''}".strip()
         indic_present = has_indic_script(combined_text)
-        needs_png = (
+        explicit_png = (
             directive.render_as_png
             or directive.style_profile is not None
             or indic_present
             or directive.font_family is not None
         )
-        if not needs_png:
+        pillow_fallback = self._should_fallback_to_pillow()
+        if not explicit_png and not pillow_fallback:
             return directive
 
         fm = self.font_manager or FontManager()
         tr = self.text_renderer or TextRenderer()
         script = directive.script or detect_scripts(combined_text)
         font_class = directive.style_profile.font_class if directive.style_profile else None
-        font_entry, warning = fm.resolve_font(
-            font_path=directive.font_path,
-            font_family=directive.font_family,
-            script=script,
-            font_class=font_class,
-        )
-        if font_entry.local_path is None:
-            raise RuntimeError(f"Resolved font '{font_entry.family}' has no local_path")
 
-        png_path = tr.render_text_png(
-            directive.text or "",
-            font_entry.local_path,
-            directive.style_profile,
-            subtitle_text=directive.subtitle_text,
-            script=script,
-        )
+        resolved_font_path: Optional[Path] = None
+        warning = directive.license_warning
+
+        if explicit_png:
+            font_entry, res_warning = fm.resolve_font(
+                font_path=directive.font_path,
+                font_family=directive.font_family,
+                script=script,
+                font_class=font_class,
+            )
+            if font_entry.local_path is None:
+                raise RuntimeError(f"Resolved font '{font_entry.family}' has no local_path")
+            resolved_font_path = font_entry.local_path
+            warning = res_warning or warning
+        else:
+            try:
+                font_entry, res_warning = fm.resolve_font(
+                    font_path=directive.font_path,
+                    font_family=directive.font_family,
+                    script=script,
+                    font_class=font_class,
+                    allow_fetch=False,
+                )
+                resolved_font_path = font_entry.local_path
+                warning = res_warning or warning
+            except (FontError, TypeError):
+                resolved_font_path = None
+
+            if resolved_font_path is None:
+                sys_font = self._find_system_font_path(_SYSTEM_SANS_FONTS)
+                if sys_font is not None:
+                    resolved_font_path = sys_font[0]
+
+        if resolved_font_path is not None:
+            if not explicit_png and isinstance(tr, TextRenderer):
+                resolved_style = directive.style_profile or TextStyleProfile()
+                cache_key = tr.compute_cache_key(
+                    directive.text or "",
+                    resolved_font_path,
+                    resolved_style,
+                    directive.subtitle_text,
+                )
+                png_path = tr.cache_dir / f"{cache_key}.png"
+                if not png_path.exists():
+                    tr.cache_dir.mkdir(parents=True, exist_ok=True)
+                    tr._render_with_pillow(
+                        directive.text or "",
+                        directive.subtitle_text,
+                        resolved_font_path,
+                        resolved_style,
+                        png_path,
+                        use_raqm=False,
+                    )
+            else:
+                png_path = tr.render_text_png(
+                    directive.text or "",
+                    resolved_font_path,
+                    directive.style_profile,
+                    subtitle_text=directive.subtitle_text,
+                    script=script,
+                )
+        else:
+            # Pure Pillow default font fallback when no local TTF/TTC is present
+            tr.cache_dir.mkdir(parents=True, exist_ok=True)
+            key = hashlib.sha256(
+                f"fallback|{directive.text or ''}|{directive.subtitle_text or ''}".encode("utf-8")
+            ).hexdigest()[:24]
+            png_path = tr.cache_dir / f"{key}.png"
+            if not png_path.exists():
+                self.render_subtitle_overlay_png(
+                    directive.text or "",
+                    png_path,
+                    width=1080,
+                    height=180,
+                    y_ratio=0.5,
+                    font_size=36,
+                )
+
         return directive.model_copy(
             update={
                 "source_path": str(png_path),
                 "script": script,
                 "render_as_png": True,
-                "license_warning": warning or directive.license_warning,
+                "license_warning": warning,
             }
         )
 
@@ -170,6 +300,7 @@ class OverlayEngine:
         target_height: int = 1080,
         target_fps: float = 30.0,
         pad_prefix: str = "ov0",
+        shadow_input_idx: Optional[int] = None,
     ) -> str:
         """Compile a single OverlayDirective into an FFmpeg filtergraph chain."""
         x_expr, y_expr = self._resolve_xy(directive)
@@ -296,15 +427,33 @@ class OverlayEngine:
                 pad_prefix=pad_prefix,
             )
 
+        if directive.overlay_type == "bw_mask":
+            if overlay_input_idx is None:
+                raise ValueError("bw_mask overlay requires overlay_input_idx")
+            return self.build_bw_mask_filter(
+                base_label=base_label,
+                mask_input_idx=overlay_input_idx,
+                out_label=out_label,
+                shadow_input_idx=shadow_input_idx,
+                start_sec=directive.start_sec,
+                end_sec=directive.end_sec,
+                fade_in_sec=directive.fade_in_sec,
+                bw_contrast=directive.bw_contrast,
+                bw_brightness=directive.bw_brightness,
+                pad_prefix=pad_prefix,
+            )
+
         # blend_fx
         if overlay_input_idx is None:
             raise ValueError("blend_fx overlay requires overlay_input_idx")
         ffmpeg_mode = _BLEND_MODE_MAP.get(directive.blend_mode, directive.blend_mode)
+        use_gbrp = directive.blend_mode == "screen"
+        blend_fmt = "gbrp" if use_gbrp else "yuv420p"
         fx_parts = [
             f"scale={target_width}:{target_height}",
             f"fps={target_fps}",
             "setsar=1",
-            "format=yuv420p",
+            f"format={blend_fmt}",
         ]
         if directive.start_sec > 0.0:
             fx_parts.append(f"setpts=PTS-STARTPTS+{directive.start_sec:.3f}/TB")
@@ -315,7 +464,7 @@ class OverlayEngine:
         fx_chain = f"[{overlay_input_idx}:v]{','.join(fx_parts)}{fx_pad}"
 
         base_yuv_pad = f"[{pad_prefix}_base]"
-        base_prep = f"{base_ref}format=yuv420p{base_yuv_pad}"
+        base_prep = f"{base_ref}format={blend_fmt}{base_yuv_pad}"
 
         blend_opts = [
             f"all_mode={ffmpeg_mode}",
@@ -323,7 +472,8 @@ class OverlayEngine:
         ]
         if enable_clause:
             blend_opts.append(enable_clause)
-        comp_chain = f"{base_yuv_pad}{fx_pad}blend={':'.join(blend_opts)}{out_ref}"
+        post_fmt = ",format=yuv420p" if use_gbrp else ""
+        comp_chain = f"{base_yuv_pad}{fx_pad}blend={':'.join(blend_opts)}{post_fmt}{out_ref}"
         return f"{fx_chain};{base_prep};{comp_chain}"
 
     def compile_overlay_plan(
@@ -352,11 +502,16 @@ class OverlayEngine:
         for idx, raw_directive in enumerate(plan.directives):
             directive = self.prepare_directive(raw_directive)
             ov_input_idx: Optional[int] = None
+            shadow_input_idx: Optional[int] = None
             if directive.source_path is not None:
                 ov_input_idx = curr_input_idx
-                is_still = directive.overlay_type in ("watermark", "lower_third")
+                is_still = directive.overlay_type in ("watermark", "lower_third", "bw_mask")
                 extra_inputs.append((Path(directive.source_path), is_still))
                 curr_input_idx += 1
+                if directive.overlay_type == "bw_mask" and directive.shadow_path is not None:
+                    shadow_input_idx = curr_input_idx
+                    extra_inputs.append((Path(directive.shadow_path), True))
+                    curr_input_idx += 1
 
             next_label = "[vov]" if idx == len(plan.directives) - 1 else f"[vov_{idx}]"
             chains.append(
@@ -369,6 +524,7 @@ class OverlayEngine:
                     target_height=target_height,
                     target_fps=target_fps,
                     pad_prefix=f"ov{idx}",
+                    shadow_input_idx=shadow_input_idx,
                 )
             )
             curr_label = next_label
@@ -492,3 +648,189 @@ class OverlayEngine:
             f"{src_pad}crop=iw:{band_h}:0:{y_off},hue=s=0{band_pad};"
             f"{main_pad}{band_pad}overlay=x=0:y={y_off}:enable='between(t,{start_sec:.3f},{end_sec:.3f})'{out_ref}"
         )
+
+    @staticmethod
+    def _load_pil_font(
+        font_path: Optional[Path],
+        font_index: int,
+        font_size: int,
+        fallback_candidates: Sequence[Tuple[str, int]],
+    ):
+        from PIL import ImageFont  # type: ignore[import-not-found]
+
+        if font_path is not None and Path(font_path).is_file():
+            try:
+                return ImageFont.truetype(str(font_path), font_size, index=font_index)
+            except Exception:
+                return ImageFont.truetype(str(font_path), font_size)
+
+        for cand_path, cand_idx in fallback_candidates:
+            if Path(cand_path).is_file():
+                try:
+                    return ImageFont.truetype(cand_path, font_size, index=cand_idx)
+                except Exception:
+                    continue
+
+        try:
+            fm = FontManager()
+            entry, _ = fm.resolve_font(script="en", allow_fetch=False)
+            if entry.local_path is not None and entry.local_path.is_file():
+                return ImageFont.truetype(str(entry.local_path), font_size)
+        except Exception:
+            pass
+
+        return ImageFont.load_default()
+
+    @staticmethod
+    def generate_frosted_text_mask_assets(
+        text: str,
+        out_mask_path: Path,
+        out_shadow_path: Path,
+        *,
+        width: int = 1080,
+        height: int = 1920,
+        font_path: Optional[Path] = None,
+        font_index: int = 0,
+        font_size: int = 260,
+        mask_opacity: int = 180,
+        shadow_alpha: int = 105,
+        shadow_blur_radius: int = 14,
+    ) -> Tuple[Path, Path]:
+        """Generate a translucent grayscale text mask PNG and outer drop-shadow RGBA PNG."""
+        from PIL import Image, ImageChops, ImageDraw, ImageFilter  # type: ignore[import-not-found]
+
+        out_mask_path.parent.mkdir(parents=True, exist_ok=True)
+        out_shadow_path.parent.mkdir(parents=True, exist_ok=True)
+
+        font = OverlayEngine._load_pil_font(font_path, font_index, font_size, _SYSTEM_DISPLAY_FONTS)
+        letter_mask = Image.new("L", (width, height), 0)
+        draw_m = ImageDraw.Draw(letter_mask)
+        bbox = draw_m.textbbox((0, 0), text, font=font)
+        x = (width - (bbox[2] - bbox[0])) / 2.0 - bbox[0]
+        y = (height - (bbox[3] - bbox[1])) / 2.0 - bbox[1]
+        draw_m.text((x, y), text, font=font, fill=255)
+
+        scale = max(0, min(255, int(mask_opacity))) / 255.0
+        bw_mask = letter_mask.point(lambda p: round(p * scale))
+        bw_mask.save(out_mask_path, format="PNG")
+
+        shadow_raw = Image.new("L", (width, height), 0)
+        draw_s = ImageDraw.Draw(shadow_raw)
+        draw_s.text((x + 4, y + 8), text, font=font, fill=255)
+        shadow_blur = shadow_raw.filter(ImageFilter.GaussianBlur(radius=shadow_blur_radius))
+        inv_letter = ImageChops.invert(letter_mask)
+        shadow_outer = ImageChops.multiply(shadow_blur, inv_letter)
+
+        max_alpha = shadow_outer.getextrema()[1]
+        if max_alpha > 0:
+            s_scale = max(0, min(255, int(shadow_alpha))) / float(max_alpha)
+            shadow_alpha_img = shadow_outer.point(lambda p: round(p * s_scale))
+        else:
+            shadow_alpha_img = shadow_outer
+
+        shadow_rgba = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+        shadow_rgba.putalpha(shadow_alpha_img)
+        shadow_rgba.save(out_shadow_path, format="PNG")
+        return out_mask_path, out_shadow_path
+
+    @staticmethod
+    def build_bw_mask_filter(
+        base_label: str,
+        mask_input_idx: int,
+        out_label: str,
+        *,
+        shadow_input_idx: Optional[int] = None,
+        start_sec: float = 0.0,
+        end_sec: Optional[float] = None,
+        fade_in_sec: float = 0.35,
+        bw_contrast: float = 1.05,
+        bw_brightness: float = 0.28,
+        pad_prefix: str = "bwm0",
+    ) -> str:
+        """Build planar-RGB ``maskedmerge`` frosted monochrome text overlay chain."""
+        base_clean = base_label.strip("[]")
+        out_clean = out_label.strip("[]")
+        orig_pad = f"[{pad_prefix}_orig]"
+        src_pad = f"[{pad_prefix}_src]"
+        bw_pad = f"[{pad_prefix}_bw]"
+        mask_pad = f"[{pad_prefix}_mask]"
+
+        if end_sec is not None:
+            enable_clause = f"enable='between(t,{start_sec:.3f},{end_sec:.3f})'"
+        elif start_sec > 0.0:
+            enable_clause = f"enable='gte(t,{start_sec:.3f})'"
+        else:
+            enable_clause = ""
+
+        parts = [
+            f"[{base_clean}]format=gbrp,split=2{orig_pad}{src_pad}",
+            f"{src_pad}format=gray,eq=contrast={bw_contrast:.2f}:brightness={bw_brightness:.2f},format=gbrp{bw_pad}",
+        ]
+
+        if shadow_input_idx is not None:
+            shad_pad = f"[{pad_prefix}_shad]"
+            base_pad = f"[{pad_prefix}_base]"
+            shad_fade = (
+                f",fade=t=in:st={start_sec:.3f}:d={fade_in_sec:.3f}:alpha=1"
+                if fade_in_sec > 0.0
+                else ""
+            )
+            parts.append(f"[{shadow_input_idx}:v]format=rgba{shad_fade}{shad_pad}")
+            en_part = f":{enable_clause}" if enable_clause else ""
+            parts.append(
+                f"{orig_pad}{shad_pad}overlay=0:0{en_part}:format=rgb,format=gbrp{base_pad}"
+            )
+            merge_base = base_pad
+        else:
+            merge_base = orig_pad
+
+        mask_fade = (
+            f",fade=t=in:st={start_sec:.3f}:d={fade_in_sec:.3f}" if fade_in_sec > 0.0 else ""
+        )
+        parts.append(f"[{mask_input_idx}:v]format=gbrp{mask_fade}{mask_pad}")
+        merge_opts = f"={enable_clause}" if enable_clause else ""
+        parts.append(f"{merge_base}{bw_pad}{mask_pad}maskedmerge{merge_opts}[{out_clean}]")
+        return ";".join(parts)
+
+    @staticmethod
+    def render_subtitle_overlay_png(
+        text: str,
+        out_path: Path,
+        *,
+        width: int = 1080,
+        height: int = 1920,
+        y_ratio: float = 0.59,
+        font_path: Optional[Path] = None,
+        font_index: int = 0,
+        font_size: int = 30,
+        text_rgba: Tuple[int, int, int, int] = (255, 255, 255, 242),
+        shadow_rgba: Tuple[int, int, int, int] = (0, 0, 0, 195),
+        shadow_blur_radius: int = 5,
+    ) -> Path:
+        """Render a full-frame transparent RGBA subtitle/hook title PNG with drop shadow."""
+        from PIL import Image, ImageDraw, ImageFilter  # type: ignore[import-not-found]
+
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        font = OverlayEngine._load_pil_font(font_path, font_index, font_size, _SYSTEM_SANS_FONTS)
+
+        canvas = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(canvas)
+        bbox = draw.textbbox((0, 0), text, font=font)
+        tw = bbox[2] - bbox[0]
+        th = bbox[3] - bbox[1]
+        x = (width - tw) / 2.0 - bbox[0]
+        y = (y_ratio * height) - (th / 2.0) - bbox[1]
+
+        shadow_layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+        draw_s = ImageDraw.Draw(shadow_layer)
+        draw_s.text((x, y + 3), text, font=font, fill=shadow_rgba)
+        if shadow_blur_radius > 0:
+            shadow_layer = shadow_layer.filter(ImageFilter.GaussianBlur(radius=shadow_blur_radius))
+
+        text_layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+        draw_t = ImageDraw.Draw(text_layer)
+        draw_t.text((x, y), text, font=font, fill=text_rgba)
+
+        combined = Image.alpha_composite(shadow_layer, text_layer)
+        combined.save(out_path, format="PNG")
+        return out_path

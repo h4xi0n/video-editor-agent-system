@@ -2,7 +2,11 @@
 
 from unittest.mock import patch
 
-from veas.utils.hardware import detect_hardware_encoders
+from veas.utils.hardware import (
+    build_hdr_to_sdr_filter,
+    detect_hardware_encoders,
+    ffmpeg_has_filter,
+)
 
 
 def test_hardware_nvenc():
@@ -58,3 +62,28 @@ def test_hardware_cpu_fallback():
         args = profile.to_ffmpeg_args()
         assert "-hwaccel" not in args
         assert "libx264" in args
+
+
+def test_ffmpeg_has_filter_and_hdr_zscale_fallback():
+    """VEAS-01 #3A: Probes filter availability and falls back cleanly from zscale to colorspace."""
+    with (
+        patch("shutil.which", return_value="ffmpeg"),
+        patch(
+            "subprocess.check_output",
+            return_value="Filters:\n ... zscale V->V Apply resizing\n ... hue V->V Adjust hue\n",
+        ),
+    ):
+        assert ffmpeg_has_filter("zscale") is True
+        assert ffmpeg_has_filter("drawtext") is False
+        assert "zscale=t=linear" in build_hdr_to_sdr_filter()
+        assert "tonemap=tonemap=mobius" in build_hdr_to_sdr_filter()
+
+    with (
+        patch("shutil.which", return_value="ffmpeg"),
+        patch("subprocess.check_output", return_value="Filters:\n ... colorspace V->V\n"),
+    ):
+        assert ffmpeg_has_filter("zscale") is False
+        assert build_hdr_to_sdr_filter() == "colorspace=all=bt709:iall=bt2020:fast=0"
+
+    assert "zscale=" in build_hdr_to_sdr_filter(has_zscale=True)
+    assert build_hdr_to_sdr_filter(has_zscale=False) == "colorspace=all=bt709:iall=bt2020:fast=0"

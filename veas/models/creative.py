@@ -873,7 +873,15 @@ class PhotoPlan(BaseModel):
         return self
 
 
-OverlayType = Literal["pip", "watermark", "lower_third", "blend_fx", "cutout_ride_in", "bw_band"]
+OverlayType = Literal[
+    "pip",
+    "watermark",
+    "lower_third",
+    "blend_fx",
+    "cutout_ride_in",
+    "bw_band",
+    "bw_mask",
+]
 
 OverlayPosition = Literal[
     "top_left",
@@ -1012,6 +1020,10 @@ class OverlayDirective(BaseModel):
     render_as_png: bool = False
     license_warning: Optional[str] = None
     z_index: int = Field(default=0, ge=0)
+    shadow_path: Optional[str] = None
+    fade_in_sec: float = Field(default=0.0, ge=0.0)
+    bw_contrast: float = Field(default=1.05, ge=0.0, le=3.0)
+    bw_brightness: float = Field(default=0.28, ge=-1.0, le=1.0)
 
     @model_validator(mode="after")
     def validate_overlay_directive(self) -> OverlayDirective:
@@ -1021,8 +1033,10 @@ class OverlayDirective(BaseModel):
             )
         if self.overlay_type in ("pip", "watermark", "blend_fx") and not self.source_path:
             raise ValueError(f"overlay_type='{self.overlay_type}' requires a non-empty source_path")
-        if self.overlay_type == "lower_third" and not self.source_path and not self.text:
-            raise ValueError("overlay_type='lower_third' requires either source_path or text")
+        if self.overlay_type in ("lower_third", "bw_mask") and not self.source_path and not self.text:
+            raise ValueError(
+                f"overlay_type='{self.overlay_type}' requires either source_path or text"
+            )
         if self.position == "custom" and (self.custom_x is None or self.custom_y is None):
             raise ValueError("position='custom' requires both custom_x and custom_y")
         return self
@@ -1355,3 +1369,95 @@ class SkillTrendUpdateResult(BaseModel):
     positive_observations: int = Field(..., ge=0)
     written_paths: List[Path] = Field(default_factory=list)
     skipped_reason: Optional[str] = None
+
+
+# ---------------------------------------------------------------------------
+# VEAS-01: Per-Clip Moody Grading, Procedural Flare Cues, & Beat-Grid Specs
+# ---------------------------------------------------------------------------
+
+LumaCategory = Literal["bright_high_luma", "balanced_mid_luma", "dark_night_indoor"]
+
+
+class ClipColorMetrics(BaseModel):
+    """Colorimetric luma and saturation summary sampled from a source clip."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    mean_luma: float
+    p5_luma: float
+    p95_luma: float
+    luma_spread: float
+    mean_sat: float
+    p95_sat: float
+
+
+class MoodyGradeSpec(BaseModel):
+    """Per-clip 3-tier colorimetric moody grade parameters and compiled FFmpeg filter."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    category: LumaCategory
+    brightness: float
+    contrast: float
+    saturation: float
+    eq_filter: str
+    curves_filter: str
+    colorbalance_filter: str
+    ffmpeg_filter: str
+
+
+class AnamorphicFlareCue(BaseModel):
+    """Timed procedural anamorphic flare or edge light-leak cue."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    kind: Literal["edge_leak", "anamorphic_drop"] = "anamorphic_drop"
+    start_sec: float = Field(..., ge=0.0)
+    peak_sec: Optional[float] = Field(default=None, ge=0.0)
+    end_sec: float = Field(..., gt=0.0)
+    intensity: float = Field(default=0.65, gt=0.0, le=1.0)
+    start_x: float = Field(default=0.42, ge=0.0, le=1.0)
+    end_x: float = Field(default=0.58, ge=0.0, le=1.0)
+    center_y: float = Field(default=0.42, ge=0.0, le=1.0)
+    warm_tint: Tuple[float, float, float] = (1.0, 0.50, 0.16)
+
+    @model_validator(mode="after")
+    def validate_flare_cue_bounds(self) -> AnamorphicFlareCue:
+        if self.end_sec <= self.start_sec:
+            raise ValueError(
+                f"end_sec ({self.end_sec}) must be strictly greater than start_sec ({self.start_sec})"
+            )
+        if self.peak_sec is not None and not (self.start_sec <= self.peak_sec <= self.end_sec):
+            raise ValueError(
+                f"peak_sec ({self.peak_sec}) must lie within [{self.start_sec}, {self.end_sec}]"
+            )
+        return self
+
+
+class BeatGridSegmentSpec(BaseModel):
+    """Frame-exact cumulative beat-grid segment specification."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    shot_index: int = Field(..., ge=0)
+    timeline_start_sec: float = Field(..., ge=0.0)
+    timeline_end_sec: float = Field(..., gt=0.0)
+    nominal_frames: int = Field(..., gt=0)
+    head_ext_frames: int = Field(default=0, ge=0)
+    tail_ext_frames: int = Field(default=0, ge=0)
+    actual_frames: int = Field(..., gt=0)
+    kinetic_zoom: Literal["opener_pull_out", "ease_out_in", "ease_out_out"]
+
+
+class BeatGridTransitionSpec(BaseModel):
+    """Frame-exact transition overlap pair aligned to a cumulative beat grid."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    boundary_index: int = Field(..., ge=0)
+    d_frames: int = Field(..., gt=0)
+    duration_sec: float = Field(..., gt=0.0)
+    pair_offset_frames: int = Field(..., ge=0)
+    pair_offset_sec: float = Field(..., ge=0.0)
+    global_start_frame: int = Field(..., ge=0)
+    pair_total_frames: int = Field(..., gt=0)

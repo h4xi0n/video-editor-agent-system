@@ -22,5 +22,5 @@ vec4 transition(vec2 uv) {
     }
     c1 /= float(passes * passes);
     c2 /= float(passes * passes);
-    return mix(c2, c1, progress);
+    return mix(c1, c2, progress);
 }

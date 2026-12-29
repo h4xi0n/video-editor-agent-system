@@ -151,3 +151,130 @@ def test_openverse_client_handles_429_and_non_cc0_gracefully(monkeypatch, tmp_pa
     with pytest.raises(OpenverseSfxError, match="429"):
         client.fetch_to_cache("whoosh", cache_dir=tmp_path)
     assert list(tmp_path.iterdir()) == []
+
+
+def test_ffmpeg8_lavfi_compatibility_expressions() -> None:
+    """VEAS-01 #2A: FFmpeg 8 compatible static filter cutoffs and :eval=frame volume envelopes."""
+    engine = SfxEngine()
+
+    whip = engine.build_lavfi_input_args(
+        TransitionSfxSpec(preset="whoosh_whip", duration_sec=0.28), sample_rate=48000
+    )
+    assert "bandpass=f=1400:w=800" in whip[3]
+    assert ":eval=frame" in whip[3]
+
+    riser = engine.build_lavfi_input_args(
+        TransitionSfxSpec(preset="riser", duration_sec=1.20), sample_rate=48000
+    )
+    assert "highpass=f=180,lowpass=f=3600" in riser[3]
+    assert ":eval=frame" in riser[3]
+
+    soft = engine.build_lavfi_input_args(
+        TransitionSfxSpec(preset="whoosh_soft", duration_sec=0.50), sample_rate=48000
+    )
+    assert ":eval=frame" in soft[3]
+
+    shimmer = engine.build_lavfi_input_args(
+        TransitionSfxSpec(preset="flare_shimmer", duration_sec=0.70), sample_rate=48000
+    )
+    assert ":eval=frame" in shimmer[3]
+
+
+def test_soft_limit_pcm_and_measure_ebur128(monkeypatch) -> None:
+    """VEAS-01 #2A: soft_limit_pcm enforces < -1.0 dBFS ceiling; measure_pcm_ebur128 parses summary."""
+    import types
+
+    import numpy as np
+
+    from veas.creative.sfx_engine import measure_pcm_ebur128, soft_limit_pcm
+
+    hot = np.full((100, 2), 2.5, dtype=np.float32)
+    limited = soft_limit_pcm(hot, limit_dbfs=-1.0)
+    ceiling = float(10.0 ** (-1.0 / 20.0))
+    assert float(np.abs(limited).max()) < ceiling
+
+    fake_out = (
+        b"Summary:\n  Integrated loudness:\n    I: -16.4 LUFS\n"
+        b"  Loudness range:\n    LRA: 4.1 LU\n  True peak:\n    Peak: -2.0 dBFS\n"
+    )
+    monkeypatch.setattr(
+        "subprocess.run",
+        lambda *_a, **_kw: types.SimpleNamespace(returncode=0, stdout=fake_out),
+    )
+    lufs, tp, lra = measure_pcm_ebur128(np.zeros((480, 2), dtype=np.float32))
+    assert lufs == pytest.approx(-16.4)
+    assert tp == pytest.approx(-2.0)
+    assert lra == pytest.approx(4.1)
+
+
+def test_mix_sfx_offline_sample_exact_and_two_pass_lufs(monkeypatch, tmp_path: Path) -> None:
+    """VEAS-01 #2A: Offline float32 mixer places SFX at exact samples, head-trims negative anchors, and scales LUFS."""
+    import types
+
+    import numpy as np
+
+    sr = 1000
+    base_pcm = np.zeros((2000, 2), dtype=np.float32)
+    sfx_pcm = np.ones((200, 2), dtype=np.float32)
+
+    def fake_decode(input_args, *, sample_rate=48000, ffmpeg_bin=None):
+        del sample_rate, ffmpeg_bin
+        if input_args == ["-i", "base.m4a"]:
+            return base_pcm.copy()
+        return sfx_pcm.copy()
+
+    lufs_calls = [-20.0, -14.2]  # triggers 2nd fine-tune pass (| -14.2 - (-14.0) | > 0.05)
+    written_pcm = {}
+
+    def fake_measure(pcm, *, sample_rate=48000, ffmpeg_bin=None):
+        del pcm, sample_rate, ffmpeg_bin
+        return (lufs_calls.pop(0), -3.0, 4.0)
+
+    def fake_run(cmd, input=b"", check=True):
+        del check
+        written_pcm["bytes"] = input
+        Path(cmd[-1]).write_bytes(b"RIFF_WAV")
+        return types.SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr("veas.creative.sfx_engine.decode_pcm_f32", fake_decode)
+    monkeypatch.setattr("veas.creative.sfx_engine.measure_pcm_ebur128", fake_measure)
+    monkeypatch.setattr("subprocess.run", fake_run)
+
+    # Directive 1: midpoint = 1.0 + 0.2/2 = 1.1s, peak_offset = 0.1s -> anchor = 1.0s (sample 1000)
+    d_mid = TransitionDirective(
+        from_segment_id="s0",
+        to_segment_id="s1",
+        duration_sec=0.2,
+        offset_sec=1.0,
+        sfx=TransitionSfxSpec(preset="whoosh_whip", duration_sec=0.2, peak_offset_sec=0.1, gain_db=0.0),
+    )
+    # Directive 2: midpoint = 0.0 + 0.1/2 = 0.05s, peak_offset = 0.10s -> anchor = -0.05s (trim 50 samples, start=0)
+    d_early = TransitionDirective(
+        from_segment_id="s1",
+        to_segment_id="s2",
+        duration_sec=0.1,
+        offset_sec=0.0,
+        sfx=TransitionSfxSpec(preset="riser", duration_sec=0.2, peak_offset_sec=0.10, gain_db=0.0),
+    )
+
+    out_wav = tmp_path / "mixed.wav"
+    res = SfxEngine().mix_sfx_offline(
+        Path("base.m4a"),
+        [d_mid, d_early],
+        out_wav,
+        total_duration_sec=2.0,
+        sample_rate=sr,
+        target_lufs=-14.0,
+    )
+    assert res == out_wav
+    assert out_wav.exists()
+    arr = np.frombuffer(written_pcm["bytes"], dtype=np.float32).reshape(-1, 2)
+    assert arr.shape == (2000, 2)
+    # Head-trimmed early SFX occupies [0, 150)
+    assert float(arr[0, 0]) > 0.0
+    assert float(arr[150, 0]) == pytest.approx(0.0)
+    # Mid SFX placed cleanly at sample 1000..1200
+    assert float(arr[999, 0]) == pytest.approx(0.0)
+    assert float(arr[1000, 0]) > 0.0
+    assert float(arr[1199, 0]) > 0.0
+    assert float(arr[1200, 0]) == pytest.approx(0.0)

@@ -35,6 +35,12 @@ class VideoSegment(BaseModel):
     execution_mode: ExecutionMode = ExecutionMode.FRAME_ACCURATE
     slowmo_interpolation: Literal["none", "minterpolate"] = "none"
     audio_mode: Literal["keep", "mute", "ambient_dip"] = "keep"
+    is_hdr: bool = False
+    disable_autorotate: bool = False
+    transpose: Optional[Literal[0, 1, 2, 3]] = None
+    color_filter: Optional[str] = None
+    kinetic_zoom: Optional[Literal["none", "opener_pull_out", "ease_out_in", "ease_out_out"]] = None
+    target_frames: Optional[int] = Field(default=None, gt=0)
 
     @model_validator(mode="after")
     def validate_segment_boundaries(self) -> "VideoSegment":
@@ -106,6 +112,18 @@ class SubtitleSpec(BaseModel):
     fonts_dir: Optional[Path] = None
 
 
+class DraftProfile(BaseModel):
+    """Proxy / draft render settings for fast low-resolution previews."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    enabled: bool = False
+    max_height: int = Field(default=720, gt=0)
+    preset: str = "ultrafast"
+    crf: int = Field(default=28, ge=0, le=51)
+    max_fps: Optional[float] = Field(default=30.0, gt=0.0)
+
+
 class TimelineEDL(BaseModel):
     """Complete Edit Decision List representing the full post-production assembly.
 
@@ -136,6 +154,8 @@ class TimelineEDL(BaseModel):
     photo_plan: Optional[PhotoPlan] = None
     overlay_plan: Optional[OverlayPlan] = None
     production_master_plan: Optional[ProductionMasterPlan] = None
+    premixed_audio_path: Optional[Path] = None
+    draft_profile: Optional[DraftProfile] = None
 
     @model_validator(mode="after")
     def validate_timeline_invariants(self) -> "TimelineEDL":
@@ -185,9 +205,25 @@ class TimelineEDL(BaseModel):
                 seg.speed_factor != 1.0
                 or seg.slowmo_interpolation != "none"
                 or seg.audio_mode != "keep"
+                or seg.is_hdr
+                or seg.color_filter is not None
+                or seg.transpose is not None
+                or seg.kinetic_zoom not in (None, "none")
             ):
                 raise ValueError(
                     f"Segment {seg.segment_id} specifies STREAM_COPY, but speed_factor, "
-                    f"minterpolate, or audio_mode requires FRAME_ACCURATE re-encoding."
+                    f"minterpolate, audio_mode, HDR, transpose, color_filter, or kinetic_zoom "
+                    f"requires FRAME_ACCURATE re-encoding."
                 )
         return self
+
+    def to_fcpxml(
+        self,
+        output_path: Optional[Path] = None,
+        *,
+        project_name: Optional[str] = None,
+    ) -> str:
+        """Export this TimelineEDL to an FCPXML v1.10 string."""
+        from veas.engine.fcpxml import export_fcpxml
+
+        return export_fcpxml(self, output_path=output_path, project_name=project_name)

@@ -6,7 +6,12 @@ import re
 import shutil
 import subprocess
 from pathlib import Path
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
+
+import numpy as np
+
+from veas.creative.transition_backends import ModernGLTransitionRenderer
+from veas.models.creative import TransitionPresetName
 
 logger = logging.getLogger(__name__)
 
@@ -223,3 +228,165 @@ def execute_chunked_encode(
             exit_code=1,
         )
     return output_path
+
+
+def read_video_rgb(path: Path) -> List[np.ndarray]:
+    """Decode all video frames from ``path`` into RGB ``uint8`` NumPy arrays."""
+    import cv2  # type: ignore[import-not-found]
+
+    cap = cv2.VideoCapture(str(path))
+    if not cap.isOpened():
+        raise RuntimeError(f"Failed to open video file: {path}")
+    frames: List[np.ndarray] = []
+    try:
+        while True:
+            ret, bgr = cap.read()
+            if not ret:
+                break
+            frames.append(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
+    finally:
+        cap.release()
+    return frames
+
+
+def write_video_rgb_ffmpeg(
+    frames: Sequence[np.ndarray],
+    out_path: Path,
+    *,
+    fps: float,
+    width: int,
+    height: int,
+    crf: int = 12,
+    preset: str = "fast",
+    ffmpeg_bin: Optional[str] = None,
+) -> Path:
+    """Encode an in-memory RGB ``uint8`` frame sequence at exact CFR via FFmpeg pipe."""
+    if not frames:
+        raise ValueError("frames sequence must be non-empty")
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    bin_path = ffmpeg_bin or shutil.which("ffmpeg") or "ffmpeg"
+    fps_str = f"{fps:g}"
+    cmd = [
+        bin_path,
+        "-y",
+        "-loglevel",
+        "error",
+        "-f",
+        "rawvideo",
+        "-pix_fmt",
+        "rgb24",
+        "-s",
+        f"{width}x{height}",
+        "-r",
+        fps_str,
+        "-i",
+        "pipe:0",
+        "-r",
+        fps_str,
+        "-fps_mode",
+        "cfr",
+        "-frames:v",
+        str(len(frames)),
+        "-c:v",
+        "libx264",
+        "-crf",
+        str(crf),
+        "-preset",
+        preset,
+        "-pix_fmt",
+        "yuv420p",
+        "-an",
+        str(out_path),
+    ]
+    raw_bytes = b"".join(np.ascontiguousarray(f, dtype=np.uint8).tobytes() for f in frames)
+    try:
+        subprocess.run(cmd, input=raw_bytes, check=True)
+    except subprocess.CalledProcessError as exc:
+        raise FFmpegExecutionError(
+            f"FFmpeg rawvideo encode failed for {out_path} (exit code {exc.returncode})",
+            exit_code=exc.returncode,
+        ) from exc
+    return out_path
+
+
+def render_moderngl_transition_pair(
+    seg_a_path: Path,
+    seg_b_path: Path,
+    out_path: Path,
+    *,
+    preset: TransitionPresetName,
+    d_frames: int,
+    pair_offset_frames: int,
+    pair_total_frames: int,
+    width: int,
+    height: int,
+    fps: float,
+    strength: float = 0.35,
+    direction: Tuple[float, float] = (-1.0, 0.0),
+    intensity: float = 0.1,
+    squares_min: Tuple[int, int] = (20, 20),
+    steps: int = 50,
+    crf: int = 12,
+    ffmpeg_bin: Optional[str] = None,
+) -> Path:
+    """Assemble ``head + shader_frames + tail`` across two rendered segments and encode CFR."""
+    frames_a = read_video_rgb(seg_a_path)
+    frames_b = read_video_rgb(seg_b_path)
+
+    if pair_offset_frames < 0 or d_frames <= 0:
+        raise ValueError(
+            f"Invalid transition window: pair_offset_frames={pair_offset_frames}, d_frames={d_frames}"
+        )
+    if pair_offset_frames + d_frames > len(frames_a):
+        raise ValueError(
+            f"Segment A has {len(frames_a)} frames, insufficient for "
+            f"offset {pair_offset_frames} + d_frames {d_frames}"
+        )
+    needed_tail = pair_total_frames - (pair_offset_frames + d_frames)
+    if needed_tail < 0 or d_frames + needed_tail > len(frames_b):
+        raise ValueError(
+            f"Segment B has {len(frames_b)} frames, insufficient for "
+            f"d_frames {d_frames} + tail {needed_tail}"
+        )
+
+    head = frames_a[:pair_offset_frames]
+    overlap_a = frames_a[pair_offset_frames : pair_offset_frames + d_frames]
+    overlap_b = frames_b[:d_frames]
+    tail = frames_b[d_frames : d_frames + needed_tail]
+
+    res = ModernGLTransitionRenderer().render_transition_window(
+        overlap_a,
+        overlap_b,
+        preset,
+        width,
+        height,
+        strength=strength,
+        direction=direction,
+        intensity=intensity,
+        squares_min=squares_min,
+        steps=steps,
+    )
+    if res.rendered_frames is not None and len(res.rendered_frames) == d_frames:
+        shader_frames = res.rendered_frames
+    else:
+        # Clean linear blend fallback when ModernGL context is unavailable
+        shader_frames = [
+            np.clip(
+                (1.0 - (idx + 1.0) / (d_frames + 1.0)) * overlap_a[idx].astype(np.float32)
+                + ((idx + 1.0) / (d_frames + 1.0)) * overlap_b[idx].astype(np.float32),
+                0.0,
+                255.0,
+            ).astype(np.uint8)
+            for idx in range(d_frames)
+        ]
+
+    all_frames = list(head) + list(shader_frames) + list(tail)
+    return write_video_rgb_ffmpeg(
+        all_frames,
+        out_path,
+        fps=fps,
+        width=width,
+        height=height,
+        crf=crf,
+        ffmpeg_bin=ffmpeg_bin,
+    )

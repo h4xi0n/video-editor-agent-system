@@ -2,22 +2,29 @@
 
 from __future__ import annotations
 
+import io
+import shutil
+import subprocess
 from pathlib import Path
-from typing import Dict, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 
 from veas.creative.lut_manager import LutError, LutManager
 from veas.models.creative import (
     AudioProfile,
+    ClipColorMetrics,
     ColorGradeProfile,
     CreativeTrendProfile,
     DominantPalette,
+    LumaCategory,
+    MoodyGradeSpec,
     MotionProfile,
     ReferenceAnalysis,
     StyleFeatureVector,
     SubtitleStyleProfile,
 )
+from veas.utils.hardware import build_hdr_to_sdr_filter
 
 try:
     from skimage.exposure import match_histograms
@@ -350,3 +357,171 @@ class StyleTransfer:
                 pass
 
         return manager.generate_mood_cube(profile), None
+
+    @staticmethod
+    def _lerp(x: float, x0: float, x1: float, y0: float, y1: float) -> float:
+        t = max(0.0, min(1.0, (x - x0) / (x1 - x0))) if x1 != x0 else 0.5
+        return y0 + t * (y1 - y0)
+
+    def analyze_clip_color_metrics(
+        self,
+        video_path: Path,
+        *,
+        in_point_sec: float = 0.0,
+        out_point_sec: Optional[float] = None,
+        transpose: Optional[int] = None,
+        disable_autorotate: bool = False,
+        is_hdr: bool = False,
+        sample_fractions: Tuple[float, ...] = (0.2, 0.5, 0.8),
+        ffmpeg_bin: Optional[str] = None,
+    ) -> ClipColorMetrics:
+        """Sample representative clip frames and compute luma/saturation metrics."""
+        bin_path = ffmpeg_bin or shutil.which("ffmpeg") or "ffmpeg"
+        end_sec = out_point_sec
+        if end_sec is None:
+            ffprobe_bin = shutil.which("ffprobe") or "ffprobe"
+            try:
+                dur_out = subprocess.check_output(
+                    [
+                        ffprobe_bin,
+                        "-v",
+                        "error",
+                        "-show_entries",
+                        "format=duration",
+                        "-of",
+                        "default=nokey=1:noprint_wrappers=1",
+                        str(video_path),
+                    ],
+                    text=True,
+                    timeout=5,
+                ).strip()
+                end_sec = float(dur_out) if dur_out else in_point_sec + 1.0
+            except Exception:
+                end_sec = in_point_sec + 1.0
+
+        span = max(0.0, float(end_sec) - float(in_point_sec))
+        vf_parts: List[str] = []
+        if transpose is not None:
+            vf_parts.append(f"transpose={int(transpose)}")
+        if is_hdr:
+            vf_parts.append(build_hdr_to_sdr_filter(ffmpeg_bin=bin_path))
+        vf_parts.append("scale=540:-2")
+        vf_parts.append("format=rgb24")
+        vf_expr = ",".join(vf_parts)
+
+        lumas: List[np.ndarray] = []
+        sats: List[np.ndarray] = []
+        for frac in sample_fractions:
+            ts = float(in_point_sec) + float(frac) * span
+            cmd = [bin_path, "-y", "-v", "error", "-ss", f"{ts:.3f}"]
+            if disable_autorotate or transpose is not None:
+                cmd.extend(["-display_rotation:v:0", "0"])
+            cmd.extend(
+                [
+                    "-i",
+                    str(video_path),
+                    "-vf",
+                    vf_expr,
+                    "-frames:v",
+                    "1",
+                    "-f",
+                    "image2pipe",
+                    "-vcodec",
+                    "png",
+                    "pipe:1",
+                ]
+            )
+            png_bytes = subprocess.check_output(cmd)
+            if not png_bytes:
+                continue
+            from PIL import Image  # type: ignore[import-not-found]
+
+            rgb = np.asarray(Image.open(io.BytesIO(png_bytes)).convert("RGB"), dtype=np.float32)
+            gray = 0.299 * rgb[..., 0] + 0.587 * rgb[..., 1] + 0.114 * rgb[..., 2]
+            c_max = rgb.max(axis=-1)
+            c_min = rgb.min(axis=-1)
+            sat = np.where(c_max > 0.0, ((c_max - c_min) / np.maximum(c_max, 1e-6)) * 255.0, 0.0)
+            lumas.append(gray.ravel())
+            sats.append(sat.ravel())
+
+        if not lumas:
+            raise RuntimeError(f"Failed to sample frames from {video_path} for color metrics")
+
+        all_luma = np.concatenate(lumas)
+        all_sat = np.concatenate(sats)
+        p5 = float(np.percentile(all_luma, 5))
+        p95 = float(np.percentile(all_luma, 95))
+        return ClipColorMetrics(
+            mean_luma=round(float(np.mean(all_luma)), 2),
+            p5_luma=round(p5, 2),
+            p95_luma=round(p95, 2),
+            luma_spread=round(p95 - p5, 2),
+            mean_sat=round(float(np.mean(all_sat)), 2),
+            p95_sat=round(float(np.percentile(all_sat, 95)), 2),
+        )
+
+    def design_moody_grade(self, metrics: ClipColorMetrics) -> MoodyGradeSpec:
+        """Compute per-clip 3-tier colorimetric moody grade (eq -> curves -> colorbalance)."""
+        mean_y = metrics.mean_luma
+        spread = metrics.luma_spread
+        mean_s = metrics.mean_sat
+
+        cat: LumaCategory
+        if mean_y > 135.0:
+            cat = "bright_high_luma"
+            brightness = round(self._lerp(mean_y, 135.0, 175.0, -0.05, -0.08), 3)
+            contrast = round(self._lerp(spread, 170.0, 220.0, 0.92, 0.88), 3)
+            saturation = (
+                round(self._lerp(mean_s, 90.0, 130.0, 0.82, 0.76), 3) if mean_s > 90.0 else 0.85
+            )
+            curves_filter = "curves=all='0/0.04 0.5/0.48 1/0.89'"
+            cb_filter = (
+                "colorbalance=rs=-0.02:gs=0.0:bs=0.04:"
+                "rm=-0.01:gm=0.0:bm=0.02:rh=0.02:gh=0.01:bh=-0.02"
+            )
+        elif mean_y >= 85.0:
+            cat = "balanced_mid_luma"
+            brightness = round(self._lerp(mean_y, 85.0, 135.0, -0.02, -0.04), 3)
+            contrast = round(self._lerp(spread, 140.0, 210.0, 0.95, 0.91), 3)
+            saturation = round(self._lerp(mean_s, 25.0, 120.0, 0.88, 0.80), 3)
+            curves_filter = "curves=all='0/0.045 0.5/0.49 1/0.91'"
+            cb_filter = "colorbalance=rs=-0.02:gs=0.01:bs=0.03:rh=0.02:gh=0.01:bh=-0.01"
+        else:
+            cat = "dark_night_indoor"
+            brightness = round(self._lerp(mean_y, 5.0, 85.0, 0.02, 0.0), 3)
+            contrast = round(self._lerp(spread, 30.0, 150.0, 0.96, 0.93), 3)
+            saturation = round(self._lerp(mean_s, 20.0, 125.0, 0.90, 0.84), 3)
+            curves_filter = "curves=all='0/0.055 0.25/0.27 0.5/0.51 1/0.93'"
+            cb_filter = "colorbalance=rs=-0.01:gs=0.0:bs=0.03:rh=0.02:gh=0.01:bh=-0.01"
+
+        eq_filter = f"eq=contrast={contrast}:saturation={saturation}:brightness={brightness}"
+        ffmpeg_filter = f"{eq_filter},{curves_filter},{cb_filter}"
+        return MoodyGradeSpec(
+            category=cat,
+            brightness=brightness,
+            contrast=contrast,
+            saturation=saturation,
+            eq_filter=eq_filter,
+            curves_filter=curves_filter,
+            colorbalance_filter=cb_filter,
+            ffmpeg_filter=ffmpeg_filter,
+        )
+
+    @staticmethod
+    def validate_moody_grade_bounds(
+        post_p5_luma: float,
+        post_p95_luma: float,
+        shadow_crushing_ratio: float,
+        highlight_clipping_ratio: float,
+    ) -> List[str]:
+        """Validate post-grade luma bounds, returning violation messages (empty if valid)."""
+        violations: List[str] = []
+        if post_p5_luma < 10.0:
+            violations.append(f"post_p5_luma={post_p5_luma:.2f} < 10.0")
+        if post_p95_luma > 245.0:
+            violations.append(f"post_p95_luma={post_p95_luma:.2f} > 245.0")
+        if shadow_crushing_ratio > 0.005:
+            violations.append(f"shadow_crushing_ratio={shadow_crushing_ratio:.5f} > 0.005")
+        if highlight_clipping_ratio > 0.005:
+            violations.append(f"highlight_clipping_ratio={highlight_clipping_ratio:.5f} > 0.005")
+        return violations

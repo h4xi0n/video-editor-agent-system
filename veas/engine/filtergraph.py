@@ -10,7 +10,8 @@ from veas.creative.photo_engine import PhotoToVideoEngine
 from veas.creative.sfx_engine import SfxEngine
 from veas.creative.transitions_engine import TransitionsEngine
 from veas.models.creative import CropAnalysisResult
-from veas.models.edl import ColorGradeSpec, ExecutionMode, TimelineEDL
+from veas.models.edl import ColorGradeSpec, ExecutionMode, TimelineEDL, VideoSegment
+from veas.utils.hardware import build_hdr_to_sdr_filter
 from veas.utils.paths import sanitize_ffmpeg_filter_path, write_filter_script
 
 logger = logging.getLogger(__name__)
@@ -79,9 +80,137 @@ def build_atempo_chain(speed_factor: float) -> str:
     return ",".join(stages)
 
 
+def build_cubic_kinetic_zoom_filter(
+    width: int,
+    height: int,
+    n_frames: int,
+    mode: Literal["opener_pull_out", "ease_out_in", "ease_out_out"],
+) -> str:
+    """Build cubic ease-out kinetic zoom scale+crop FFmpeg filter expression."""
+    if n_frames <= 0:
+        raise ValueError(f"n_frames must be positive, got {n_frames}")
+    if mode == "opener_pull_out":
+        expr = f"1.14-0.12*(1-pow(1-n/{n_frames},3))"
+    elif mode == "ease_out_in":
+        expr = f"1.00+0.12*(1-pow(1-n/{n_frames},3))"
+    elif mode == "ease_out_out":
+        expr = f"1.12-0.10*(1-pow(1-n/{n_frames},3))"
+    else:
+        raise ValueError(f"Unsupported kinetic zoom mode: {mode!r}")
+    return (
+        f"scale=w='trunc({width}*({expr})/2)*2':"
+        f"h='trunc({height}*({expr})/2)*2':eval=frame,"
+        f"crop={width}:{height}:(iw-{width})/2:(ih-{height})/2"
+    )
+
+
+def build_segment_render_command(
+    seg: VideoSegment,
+    out_path: Path,
+    *,
+    width: int,
+    height: int,
+    fps: float,
+    crf: int = 12,
+    preset: str = "fast",
+    has_zscale: Optional[bool] = None,
+) -> List[str]:
+    """Build deterministic standalone FFmpeg command to render a single VideoSegment."""
+    chain: List[str] = []
+    if seg.transpose is not None:
+        chain.append(f"transpose={int(seg.transpose)}")
+    if seg.is_hdr:
+        chain.append(build_hdr_to_sdr_filter(has_zscale=has_zscale))
+    if seg.slowmo_interpolation == "minterpolate":
+        chain.append(
+            f"minterpolate=fps={fps:g}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1"
+        )
+    if seg.speed_factor != 1.0:
+        v_pts = 1.0 / seg.speed_factor
+        chain.append(f"setpts={v_pts:.4f}*PTS,fps={fps:g}")
+    else:
+        chain.append(f"fps={fps:g}")
+
+    chain.append(
+        f"scale={width}:{height}:force_original_aspect_ratio=increase,"
+        f"crop={width}:{height}:(iw-{width})/2:(ih-{height})/2"
+    )
+
+    if seg.kinetic_zoom not in (None, "none"):
+        n_frames = seg.target_frames or max(
+            1, int(round(((seg.out_point_sec - seg.in_point_sec) / seg.speed_factor) * fps))
+        )
+        assert seg.kinetic_zoom is not None and seg.kinetic_zoom != "none"
+        chain.append(build_cubic_kinetic_zoom_filter(width, height, n_frames, seg.kinetic_zoom))
+
+    if seg.color_filter and seg.color_filter.strip():
+        chain.append(seg.color_filter.strip())
+
+    chain.append("setsar=1,format=yuv420p")
+
+    cmd: List[str] = ["-y", "-loglevel", "error"]
+    if seg.disable_autorotate or seg.transpose is not None:
+        cmd.extend(["-display_rotation:v:0", "0"])
+    cmd.extend(
+        [
+            "-ss",
+            f"{seg.in_point_sec:.3f}",
+            "-i",
+            str(seg.source_path),
+            "-vf",
+            ",".join(chain),
+            "-r",
+            f"{fps:g}",
+            "-fps_mode",
+            "cfr",
+        ]
+    )
+    if seg.target_frames is not None:
+        cmd.extend(["-frames:v", str(seg.target_frames)])
+    else:
+        dur_sec = (seg.out_point_sec - seg.in_point_sec) / seg.speed_factor
+        cmd.extend(["-t", f"{dur_sec:.3f}"])
+    cmd.extend(
+        [
+            "-c:v",
+            "libx264",
+            "-crf",
+            str(crf),
+            "-preset",
+            preset,
+            "-pix_fmt",
+            "yuv420p",
+            "-an",
+            str(out_path),
+        ]
+    )
+    return cmd
+
+
+def _apply_draft_to_cmd(cmd: List[str], preset: str, crf: int) -> List[str]:
+    """Override -preset and -crf in an FFmpeg command list for draft/proxy renders."""
+    updated = list(cmd)
+    if "-preset" in updated:
+        idx = updated.index("-preset")
+        if idx + 1 < len(updated):
+            updated[idx + 1] = preset
+    elif "copy" not in updated:
+        updated.extend(["-preset", preset])
+    if "-crf" in updated:
+        idx = updated.index("-crf")
+        if idx + 1 < len(updated):
+            updated[idx + 1] = str(crf)
+    elif "copy" not in updated:
+        updated.extend(["-crf", str(crf)])
+    return updated
+
+
 def compile_timeline_filtergraph(
     edl: TimelineEDL,
     scratch_dir: Path,
+    *,
+    auto_fallback_missing_filters: bool = False,
+    draft: bool = False,
 ) -> Tuple[List[str], Optional[Path]]:
     """Compile a TimelineEDL into FFmpeg command arguments.
 
@@ -115,6 +244,32 @@ def compile_timeline_filtergraph(
     """
     scratch_dir.mkdir(parents=True, exist_ok=True)
 
+    draft_active = draft or bool(edl.draft_profile and edl.draft_profile.enabled)
+    draft_profile = edl.draft_profile
+    if draft_active:
+        from veas.models.edl import DraftProfile
+
+        if draft_profile is None:
+            draft_profile = DraftProfile(enabled=True)
+        new_h = min(edl.target_height, draft_profile.max_height)
+        if new_h != edl.target_height and edl.target_height > 0:
+            scaled_w = int(round(edl.target_width * (new_h / float(edl.target_height))))
+            new_w = max(2, scaled_w - (scaled_w % 2))
+        else:
+            new_w = edl.target_width
+        new_fps = (
+            min(edl.target_fps, draft_profile.max_fps)
+            if draft_profile.max_fps is not None
+            else edl.target_fps
+        )
+        edl = edl.model_copy(
+            update={
+                "target_width": new_w,
+                "target_height": new_h,
+                "target_fps": new_fps,
+            }
+        )
+
     has_transitions = bool(
         edl.transition_plan and edl.transition_plan.enabled and edl.transition_plan.directives
     )
@@ -139,11 +294,17 @@ def compile_timeline_filtergraph(
             and s.speed_factor == 1.0
             and s.slowmo_interpolation == "none"
             and s.audio_mode == "keep"
+            and not s.is_hdr
+            and s.color_filter is None
+            and s.transpose is None
+            and s.kinetic_zoom in (None, "none")
+            and not s.disable_autorotate
             for s in edl.segments
         )
         and edl.color_grade is None
         and edl.subtitles is None
         and (edl.audio_bed is None or not edl.audio_bed.ducking_enabled)
+        and edl.premixed_audio_path is None
         and not has_non_hard_cut_transitions
         and not has_visual_effects
         and not edl.crop_filter
@@ -193,14 +354,27 @@ def compile_timeline_filtergraph(
     # Collect unique input files and assign input indices
     input_specs: List[List[str]] = []
     file_to_idx: dict[Path, int] = {}
+    autorotate_disabled_paths = {
+        seg.source_path
+        for seg in edl.segments
+        if seg.disable_autorotate or seg.transpose is not None
+    }
 
     for seg in edl.segments:
         if seg.source_path not in file_to_idx:
             file_to_idx[seg.source_path] = len(input_specs)
-            input_specs.append(["-i", str(seg.source_path)])
+            if seg.source_path in autorotate_disabled_paths:
+                input_specs.append(["-display_rotation:v:0", "0", "-i", str(seg.source_path)])
+            else:
+                input_specs.append(["-i", str(seg.source_path)])
 
+    use_premixed = edl.premixed_audio_path is not None
+    premixed_idx: Optional[int] = None
     music_idx: Optional[int] = None
-    if edl.audio_bed:
+    if use_premixed and edl.premixed_audio_path is not None:
+        premixed_idx = len(input_specs)
+        input_specs.append(["-i", str(edl.premixed_audio_path)])
+    elif edl.audio_bed:
         if edl.audio_bed.source_path not in file_to_idx:
             music_idx = len(input_specs)
             file_to_idx[edl.audio_bed.source_path] = music_idx
@@ -212,7 +386,11 @@ def compile_timeline_filtergraph(
     effects_engine = EffectsEngine() if has_visual_effects else None
     transitions_engine = TransitionsEngine() if has_transitions else None
     photo_engine = PhotoToVideoEngine() if has_photos else None
-    overlay_engine = OverlayEngine() if has_overlays else None
+    overlay_engine = (
+        OverlayEngine(auto_pillow_fallback=auto_fallback_missing_filters)
+        if has_overlays
+        else None
+    )
 
     # Segment trim and concat filters
     for i, seg in enumerate(edl.segments):
@@ -221,6 +399,10 @@ def compile_timeline_filtergraph(
         a_label = f"a{i}"
 
         v_parts = [f"[{in_idx}:v]trim=start={seg.in_point_sec:.3f}:end={seg.out_point_sec:.3f}"]
+        if seg.transpose is not None:
+            v_parts.append(f"transpose={int(seg.transpose)}")
+        if seg.is_hdr:
+            v_parts.append(build_hdr_to_sdr_filter())
         if seg.slowmo_interpolation == "minterpolate":
             v_parts.append(
                 f"minterpolate=fps={edl.target_fps}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1"
@@ -259,6 +441,25 @@ def compile_timeline_filtergraph(
                         )
                     )
 
+        if seg.kinetic_zoom not in (None, "none"):
+            n_frames = seg.target_frames or max(
+                1,
+                int(round(((seg.out_point_sec - seg.in_point_sec) / seg.speed_factor) * edl.target_fps)),
+            )
+            assert seg.kinetic_zoom is not None and seg.kinetic_zoom != "none"
+            v_parts.append(
+                f"scale={edl.target_width}:{edl.target_height}:force_original_aspect_ratio=increase,"
+                f"crop={edl.target_width}:{edl.target_height}:(iw-{edl.target_width})/2:(ih-{edl.target_height})/2"
+            )
+            v_parts.append(
+                build_cubic_kinetic_zoom_filter(
+                    edl.target_width, edl.target_height, n_frames, seg.kinetic_zoom
+                )
+            )
+
+        if seg.color_filter and seg.color_filter.strip():
+            v_parts.append(seg.color_filter.strip())
+
         if has_transitions:
             v_parts.append(
                 f"fps={edl.target_fps},"
@@ -268,23 +469,23 @@ def compile_timeline_filtergraph(
             )
 
         v_trim = ",".join(v_parts) + f"[{v_label}]"
-
-        a_parts = [
-            f"[{in_idx}:a]atrim=start={seg.in_point_sec:.3f}:end={seg.out_point_sec:.3f}",
-            "asetpts=PTS-STARTPTS",
-        ]
-        if seg.audio_mode == "mute":
-            a_parts.append("afade=t=out:d=0.15,volume=0")
-        elif seg.audio_mode == "ambient_dip":
-            a_parts.append("volume=-12dB,lowpass=f=800")
-            if seg.speed_factor != 1.0:
-                a_parts.append(build_atempo_chain(seg.speed_factor))
-        elif seg.speed_factor != 1.0:
-            a_parts.append(build_atempo_chain(seg.speed_factor))
-        a_trim = ",".join(a_parts) + f"[{a_label}]"
-
         filter_chains.append(v_trim)
-        filter_chains.append(a_trim)
+
+        if not use_premixed:
+            a_parts = [
+                f"[{in_idx}:a]atrim=start={seg.in_point_sec:.3f}:end={seg.out_point_sec:.3f}",
+                "asetpts=PTS-STARTPTS",
+            ]
+            if seg.audio_mode == "mute":
+                a_parts.append("afade=t=out:d=0.15,volume=0")
+            elif seg.audio_mode == "ambient_dip":
+                a_parts.append("volume=-12dB,lowpass=f=800")
+                if seg.speed_factor != 1.0:
+                    a_parts.append(build_atempo_chain(seg.speed_factor))
+            elif seg.speed_factor != 1.0:
+                a_parts.append(build_atempo_chain(seg.speed_factor))
+            a_trim = ",".join(a_parts) + f"[{a_label}]"
+            filter_chains.append(a_trim)
 
     # Photo segments (still-to-video zoompan + silent audio synthesis)
     n_photo_segs = 0
@@ -304,6 +505,8 @@ def compile_timeline_filtergraph(
                     audio_sample_rate=edl.audio_sample_rate,
                 )
             )
+            if use_premixed:
+                filter_chains.append(f"[a{seg_idx}]anullsink")
 
     # Concat or xfade/acrossfade transition chain
     n_segs = len(edl.segments) + n_photo_segs
@@ -311,7 +514,8 @@ def compile_timeline_filtergraph(
         directives = edl.transition_plan.directives
         if n_segs == 1 or not directives:
             filter_chains.append("[v0]null[vconcat]")
-            filter_chains.append("[a0]anull[aconcat]")
+            if not use_premixed:
+                filter_chains.append("[a0]anull[aconcat]")
         else:
             for idx, directive in enumerate(directives):
                 v_left = "v0" if idx == 0 else f"vx{idx}"
@@ -324,7 +528,8 @@ def compile_timeline_filtergraph(
 
                 if directive.edit_type == "hard_cut":
                     filter_chains.append(f"[{v_left}][{v_right}]concat=n=2:v=1:a=0[{v_out}]")
-                    filter_chains.append(f"[{a_left}][{a_right}]concat=n=2:v=0:a=1[{a_out}]")
+                    if not use_premixed:
+                        filter_chains.append(f"[{a_left}][{a_right}]concat=n=2:v=0:a=1[{a_out}]")
                 elif directive.edit_type in ("j_cut", "l_cut"):
                     split_dur = (
                         directive.audio_lead_sec
@@ -332,24 +537,30 @@ def compile_timeline_filtergraph(
                         else directive.audio_linger_sec
                     )
                     filter_chains.append(f"[{v_left}][{v_right}]concat=n=2:v=1:a=0[{v_out}]")
-                    # Pad audio tail by split_dur so audio duration stays aligned with non-overlapped video concat
-                    filter_chains.append(
-                        f"[{a_left}][{a_right}]"
-                        f"acrossfade=d={split_dur:.3f}:c1={directive.audio_curve}:c2={directive.audio_curve},"
-                        f"apad=pad_dur={split_dur:.3f}[{a_out}]"
-                    )
+                    if not use_premixed:
+                        # Pad audio tail by split_dur so audio duration stays aligned with non-overlapped video concat
+                        filter_chains.append(
+                            f"[{a_left}][{a_right}]"
+                            f"acrossfade=d={split_dur:.3f}:c1={directive.audio_curve}:c2={directive.audio_curve},"
+                            f"apad=pad_dur={split_dur:.3f}[{a_out}]"
+                        )
                 else:
                     filter_chains.append(
                         transitions_engine.build_xfade_filter(directive, v_left, v_right, v_out)
                     )
-                    filter_chains.append(
-                        transitions_engine.build_acrossfade_filter(
-                            directive, a_left, a_right, a_out
+                    if not use_premixed:
+                        filter_chains.append(
+                            transitions_engine.build_acrossfade_filter(
+                                directive, a_left, a_right, a_out
+                            )
                         )
-                    )
     else:
-        concat_inputs = "".join(f"[v{i}][a{i}]" for i in range(n_segs))
-        filter_chains.append(f"{concat_inputs}concat=n={n_segs}:v=1:a=1[vconcat][aconcat]")
+        if use_premixed:
+            concat_inputs = "".join(f"[v{i}]" for i in range(n_segs))
+            filter_chains.append(f"{concat_inputs}concat=n={n_segs}:v=1:a=0[vconcat]")
+        else:
+            concat_inputs = "".join(f"[v{i}][a{i}]" for i in range(n_segs))
+            filter_chains.append(f"{concat_inputs}concat=n={n_segs}:v=1:a=1[vconcat][aconcat]")
 
     curr_v = "[vconcat]"
 
@@ -523,86 +734,91 @@ def compile_timeline_filtergraph(
         curr_v = "[vmaster]"
 
     # Transition SFX bus (mixed onto [aconcat] with normalize=0 to preserve base audio gain)
-    curr_a = "[aconcat]"
-    sfx_directives = (
-        [
-            d
-            for d in edl.transition_plan.directives
-            if d.edit_type == "transition" and d.sfx is not None and d.sfx.preset != "none"
-        ]
-        if has_transitions and edl.transition_plan
-        else []
-    )
-    if sfx_directives:
-        sfx_engine = SfxEngine()
-        sfx_pads: List[str] = []
-        for s_idx, directive in enumerate(sfx_directives):
-            assert directive.sfx is not None
-            sfx_in_idx = len(input_specs)
-            if directive.sfx.source_path is not None:
-                input_specs.append(["-i", str(directive.sfx.source_path)])
-            else:
-                input_specs.append(
-                    sfx_engine.build_lavfi_input_args(
-                        directive.sfx,
+    if use_premixed and premixed_idx is not None:
+        curr_a = f"{premixed_idx}:a:0"
+    else:
+        curr_a = "[aconcat]"
+        sfx_directives = (
+            [
+                d
+                for d in edl.transition_plan.directives
+                if d.edit_type == "transition" and d.sfx is not None and d.sfx.preset != "none"
+            ]
+            if has_transitions and edl.transition_plan
+            else []
+        )
+        if sfx_directives:
+            sfx_engine = SfxEngine()
+            sfx_pads: List[str] = []
+            for s_idx, directive in enumerate(sfx_directives):
+                assert directive.sfx is not None
+                sfx_in_idx = len(input_specs)
+                if directive.sfx.source_path is not None:
+                    input_specs.append(["-i", str(directive.sfx.source_path)])
+                else:
+                    input_specs.append(
+                        sfx_engine.build_lavfi_input_args(
+                            directive.sfx,
+                            sample_rate=edl.audio_sample_rate,
+                        )
+                    )
+                sfx_label = f"sfx_{s_idx}"
+                filter_chains.append(
+                    sfx_engine.build_sfx_filter_chain(
+                        directive,
+                        sfx_in_idx,
+                        sfx_label,
                         sample_rate=edl.audio_sample_rate,
                     )
                 )
-            sfx_label = f"sfx_{s_idx}"
+                sfx_pads.append(sfx_label)
+
+            mix_inputs = curr_a + "".join(f"[{p}]" for p in sfx_pads)
             filter_chains.append(
-                sfx_engine.build_sfx_filter_chain(
-                    directive,
-                    sfx_in_idx,
-                    sfx_label,
-                    sample_rate=edl.audio_sample_rate,
+                f"{mix_inputs}amix=inputs={1 + len(sfx_pads)}:duration=first:dropout_transition=0:normalize=0[a_sfx_mix]"
+            )
+            curr_a = "[a_sfx_mix]"
+
+        # Audio bed & Sidechain ducking
+        if edl.audio_bed:
+            bed = edl.audio_bed
+            filter_chains.append(f"[{music_idx}:a]volume={bed.base_volume_db:.1f}dB[m_att]")
+
+            if bed.ducking_enabled:
+                filter_chains.append(
+                    f"[m_att]{curr_a}sidechaincompress="
+                    f"threshold=0.125:ratio=4:attack={bed.ducking_attack_ms}:release={bed.ducking_release_ms}:makeup=1[m_duck]"
                 )
-            )
-            sfx_pads.append(sfx_label)
+                filter_chains.append(
+                    f"{curr_a}[m_duck]amix=inputs=2:duration=first:dropout_transition=2[a_mix]"
+                )
+            else:
+                filter_chains.append(
+                    f"{curr_a}[m_att]amix=inputs=2:duration=first:dropout_transition=2[a_mix]"
+                )
 
-        mix_inputs = curr_a + "".join(f"[{p}]" for p in sfx_pads)
-        filter_chains.append(
-            f"{mix_inputs}amix=inputs={1 + len(sfx_pads)}:duration=first:dropout_transition=0:normalize=0[a_sfx_mix]"
-        )
-        curr_a = "[a_sfx_mix]"
-
-    # Audio bed & Sidechain ducking
-    if edl.audio_bed:
-        bed = edl.audio_bed
-        filter_chains.append(f"[{music_idx}:a]volume={bed.base_volume_db:.1f}dB[m_att]")
-
-        if bed.ducking_enabled:
-            filter_chains.append(
-                f"[m_att]{curr_a}sidechaincompress="
-                f"threshold=0.125:ratio=4:attack={bed.ducking_attack_ms}:release={bed.ducking_release_ms}:makeup=1[m_duck]"
-            )
-            filter_chains.append(
-                f"{curr_a}[m_duck]amix=inputs=2:duration=first:dropout_transition=2[a_mix]"
-            )
-        else:
-            filter_chains.append(
-                f"{curr_a}[m_att]amix=inputs=2:duration=first:dropout_transition=2[a_mix]"
-            )
-
-        if (
+            if (
+                has_master
+                and edl.production_master_plan
+                and edl.production_master_plan.audio_filter_chain
+            ):
+                # Skip inline loudnorm so ProductionMaster applies unified loudnorm once
+                curr_a = "[a_mix]"
+            else:
+                filter_chains.append("[a_mix]loudnorm=I=-14.0:TP=-1.0[a_out]")
+                curr_a = "[a_out]"
+        elif sfx_directives and not (
             has_master
             and edl.production_master_plan
             and edl.production_master_plan.audio_filter_chain
         ):
-            # Skip inline loudnorm so ProductionMaster applies unified loudnorm once
-            curr_a = "[a_mix]"
-        else:
-            filter_chains.append("[a_mix]loudnorm=I=-14.0:TP=-1.0[a_out]")
+            filter_chains.append(f"{curr_a}loudnorm=I=-14.0:TP=-1.0[a_out]")
             curr_a = "[a_out]"
-    elif sfx_directives and not (
-        has_master and edl.production_master_plan and edl.production_master_plan.audio_filter_chain
-    ):
-        filter_chains.append(f"{curr_a}loudnorm=I=-14.0:TP=-1.0[a_out]")
-        curr_a = "[a_out]"
 
-    # Production Master audio finishing (highpass + loudnorm + alimiter)
-    if has_master and edl.production_master_plan and edl.production_master_plan.audio_filter_chain:
-        filter_chains.append(f"{curr_a}{edl.production_master_plan.audio_filter_chain}[a_master]")
-        curr_a = "[a_master]"
+        # Production Master audio finishing (highpass + loudnorm + alimiter)
+        if has_master and edl.production_master_plan and edl.production_master_plan.audio_filter_chain:
+            filter_chains.append(f"{curr_a}{edl.production_master_plan.audio_filter_chain}[a_master]")
+            curr_a = "[a_master]"
 
     filter_complex_str = ";\n".join(filter_chains)
 
@@ -648,6 +864,11 @@ def compile_timeline_filtergraph(
             ]
         )
 
+    if use_premixed and "-c:a" not in cmd:
+        cmd.extend(["-c:a", "aac", "-b:a", "192k", "-ar", str(edl.audio_sample_rate)])
+
+    if draft_active and draft_profile is not None:
+        cmd = _apply_draft_to_cmd(cmd, draft_profile.preset, draft_profile.crf)
     return cmd, script_path
 
 

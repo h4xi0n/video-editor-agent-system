@@ -2,9 +2,17 @@
 
 from __future__ import annotations
 
-from typing import List
+from typing import Dict, List, Literal, Optional, Sequence, Tuple
 
-from veas.models.creative import PacingMap, PacingSegment, ReferenceAnalysis
+import numpy as np
+
+from veas.models.creative import (
+    BeatGridSegmentSpec,
+    BeatGridTransitionSpec,
+    PacingMap,
+    PacingSegment,
+    ReferenceAnalysis,
+)
 
 
 class PacingEngine:
@@ -142,3 +150,158 @@ class PacingEngine:
                 )
             )
         return segments
+
+    def compute_cumulative_beat_grid(
+        self,
+        cut_times_sec: Sequence[float],
+        total_duration_sec: float,
+        *,
+        fps: int = 50,
+        transition_d_frames: Optional[Dict[int, int]] = None,
+    ) -> Tuple[List[BeatGridSegmentSpec], Dict[int, BeatGridTransitionSpec], int]:
+        """Quantize cut boundaries cumulatively to exact integer frames with zero drift."""
+        if total_duration_sec <= 0.0:
+            raise ValueError(f"total_duration_sec must be positive, got {total_duration_sec}")
+        if fps <= 0:
+            raise ValueError(f"fps must be positive, got {fps}")
+
+        total_frames = int(round(total_duration_sec * fps))
+        internal_cuts = sorted({float(t) for t in cut_times_sec if 0.0 < float(t) < total_duration_sec})
+        end_times = internal_cuts + [float(total_duration_sec)]
+        n_shots = len(end_times)
+
+        trans_map = dict(transition_d_frames or {})
+        for b_idx, d_val in trans_map.items():
+            if b_idx < 1 or b_idx >= n_shots:
+                raise ValueError(
+                    f"Transition boundary_index {b_idx} out of range [1, {n_shots - 1}]"
+                )
+            if d_val <= 0:
+                raise ValueError(f"d_frames must be positive for boundary {b_idx}, got {d_val}")
+
+        head_exts = [0] * n_shots
+        tail_exts = [0] * n_shots
+        for b_idx, d_val in sorted(trans_map.items()):
+            tail_ext = d_val // 2
+            head_ext = d_val - tail_ext
+            tail_exts[b_idx - 1] += tail_ext
+            head_exts[b_idx] += head_ext
+
+        segments: List[BeatGridSegmentSpec] = []
+        cum_end_frames: List[int] = []
+        prev_end_frame = 0
+        prev_t = 0.0
+
+        for i, t_end in enumerate(end_times):
+            end_frame = total_frames if i == n_shots - 1 else int(round(t_end * fps))
+            nominal_frames = max(1, end_frame - prev_end_frame)
+            actual_frames = nominal_frames + head_exts[i] + tail_exts[i]
+            zoom_mode: Literal["opener_pull_out", "ease_out_in", "ease_out_out"]
+            if i == 0:
+                zoom_mode = "opener_pull_out"
+            elif i % 2 == 0:
+                zoom_mode = "ease_out_in"
+            else:
+                zoom_mode = "ease_out_out"
+
+            segments.append(
+                BeatGridSegmentSpec(
+                    shot_index=i,
+                    timeline_start_sec=round(prev_t, 6),
+                    timeline_end_sec=round(t_end, 6),
+                    nominal_frames=nominal_frames,
+                    head_ext_frames=head_exts[i],
+                    tail_ext_frames=tail_exts[i],
+                    actual_frames=actual_frames,
+                    kinetic_zoom=zoom_mode,
+                )
+            )
+            cum_end_frames.append(end_frame)
+            prev_end_frame = end_frame
+            prev_t = t_end
+
+        transitions: Dict[int, BeatGridTransitionSpec] = {}
+        for b_idx, d_val in sorted(trans_map.items()):
+            seg_a = segments[b_idx - 1]
+            seg_b = segments[b_idx]
+            pair_offset_frames = seg_a.actual_frames - d_val
+            pair_total_frames = seg_a.actual_frames + seg_b.actual_frames - d_val
+            head_ext_b = d_val - (d_val // 2)
+            global_start_frame = max(0, cum_end_frames[b_idx - 1] - head_ext_b)
+            transitions[b_idx] = BeatGridTransitionSpec(
+                boundary_index=b_idx,
+                d_frames=d_val,
+                duration_sec=round(d_val / float(fps), 6),
+                pair_offset_frames=pair_offset_frames,
+                pair_offset_sec=round(pair_offset_frames / float(fps), 6),
+                global_start_frame=global_start_frame,
+                pair_total_frames=pair_total_frames,
+            )
+
+        return segments, transitions, total_frames
+
+
+def compute_energy_curve(
+    samples: np.ndarray,
+    sample_rate: int,
+    *,
+    hop_length: int = 512,
+    n_fft: int = 2048,
+) -> Tuple[np.ndarray, np.ndarray]:
+    """Compute a normalized [0, 1] RMS energy curve and corresponding frame timestamps."""
+    if samples.size == 0 or sample_rate <= 0:
+        return np.zeros(0, dtype=np.float64), np.zeros(0, dtype=np.float64)
+
+    mono = samples.astype(np.float64, copy=False)
+    if mono.ndim > 1:
+        mono = np.mean(mono, axis=1)
+
+    win = max(1, min(n_fft, mono.size))
+    hop = max(1, hop_length)
+    num_frames = 1 + max(0, (mono.size - win) // hop)
+    energies = np.empty(num_frames, dtype=np.float64)
+    for i in range(num_frames):
+        start = i * hop
+        frame = mono[start : start + win]
+        energies[i] = float(np.sqrt(np.mean(frame * frame) + 1e-12))
+
+    max_e = float(np.max(energies)) if energies.size > 0 else 0.0
+    if max_e > 0.0:
+        energies = energies / max_e
+
+    times = (np.arange(num_frames, dtype=np.float64) * hop) / float(sample_rate)
+    return times, energies
+
+
+def segment_energy_phases(
+    times_s: np.ndarray,
+    energy: np.ndarray,
+    *,
+    high_threshold: float = 0.65,
+    low_threshold: float = 0.35,
+) -> List[Tuple[float, float, str]]:
+    """Segment an energy curve into contiguous ``(start_s, end_s, phase_label)`` spans."""
+    if times_s.size == 0 or energy.size == 0:
+        return []
+
+    n = min(times_s.size, energy.size)
+    labels: List[str] = []
+    for i in range(n):
+        val = float(energy[i])
+        if val >= high_threshold:
+            labels.append("high")
+        elif val <= low_threshold:
+            labels.append("low")
+        else:
+            labels.append("medium")
+
+    dt = float(times_s[1] - times_s[0]) if n > 1 else 0.0
+    phases: List[Tuple[float, float, str]] = []
+    start_idx = 0
+    for i in range(1, n):
+        if labels[i] != labels[start_idx]:
+            phases.append((float(times_s[start_idx]), float(times_s[i]), labels[start_idx]))
+            start_idx = i
+    end_t = float(times_s[n - 1]) + dt
+    phases.append((float(times_s[start_idx]), end_t, labels[start_idx]))
+    return phases

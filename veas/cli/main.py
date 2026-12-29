@@ -2214,5 +2214,71 @@ def main():
     cli()
 
 
+@cli.command(name="cut-silence")
+@click.argument("input_path", type=click.Path(exists=True, path_type=Path))
+@click.option("--threshold-db", type=float, default=-35.0, show_default=True, help="Silence threshold in dBFS.")
+@click.option("--margin", type=float, default=0.15, show_default=True, help="Padding margin (seconds) around speech.")
+@click.option("--min-silence", type=float, default=0.4, show_default=True, help="Minimum silent gap (seconds) to cut.")
+@click.option("--json", "as_json", is_flag=True, help="Output kept ranges and segments as JSON.")
+def cut_silence_cmd(
+    input_path: Path,
+    threshold_db: float,
+    margin: float,
+    min_silence: float,
+    as_json: bool,
+) -> None:
+    """Detect silence / dead-air and build jump-cut VideoSegment ranges."""
+    from veas.creative.silence_cutter import (
+        SilenceCutConfig,
+        build_jumpcut_segments,
+        detect_kept_ranges,
+        extract_pcm_mono,
+    )
+
+    cfg = SilenceCutConfig(
+        threshold_db=threshold_db,
+        margin_s=margin,
+        min_silence_s=min_silence,
+    )
+    samples = extract_pcm_mono(input_path, sample_rate=cfg.sample_rate)
+    duration_s = float(samples.size) / float(cfg.sample_rate) if samples.size > 0 else 0.0
+    kept_ranges = detect_kept_ranges(samples, cfg.sample_rate, duration_s, cfg)
+    segments = build_jumpcut_segments(input_path, kept_ranges)
+
+    if as_json:
+        payload = {
+            "source_path": str(input_path),
+            "duration_s": duration_s,
+            "kept_ranges": [[s, e] for s, e in kept_ranges],
+            "segments": [seg.model_dump(mode="json") for seg in segments],
+        }
+        click.echo(json.dumps(payload, indent=2))
+        return
+
+    click.echo(f"Detected {len(kept_ranges)} kept range(s) in {input_path.name} ({duration_s:.2f}s):")
+    for seg in segments:
+        click.echo(f"  - {seg.segment_id}: {seg.in_point_sec:.3f}s -> {seg.out_point_sec:.3f}s")
+
+
+@cli.command(name="export-fcpxml")
+@click.argument("edl_path", type=click.Path(exists=True, path_type=Path))
+@click.option("-o", "--output", "output_path", type=click.Path(path_type=Path), default=None, help="Output .fcpxml file path.")
+@click.option("--project-name", type=str, default=None, help="Project name in FCPXML.")
+def export_fcpxml_cmd(
+    edl_path: Path,
+    output_path: Path | None,
+    project_name: str | None,
+) -> None:
+    """Export a TimelineEDL JSON file to FCPXML v1.10."""
+    from veas.models.edl import TimelineEDL
+
+    edl = TimelineEDL.model_validate_json(edl_path.read_text(encoding="utf-8"))
+    xml_str = edl.to_fcpxml(output_path=output_path, project_name=project_name)
+    if output_path is not None:
+        click.echo(f"Exported FCPXML to {output_path}")
+    else:
+        click.echo(xml_str)
+
+
 if __name__ == "__main__":
     main()

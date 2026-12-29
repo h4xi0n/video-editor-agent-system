@@ -406,6 +406,28 @@ class TransitionsEngine:
             f"[{out_label.strip('[]')}]"
         )
 
+    @staticmethod
+    def build_xfade_pair_filter(
+        left_label: str,
+        right_label: str,
+        out_label: str,
+        *,
+        transition: str,
+        duration_sec: float,
+        offset_sec: float,
+        timebase: str = "1/1000",
+    ) -> str:
+        """Build a standalone pairwise xfade filter with timebase/PTS normalization."""
+        left_clean = left_label.strip("[]")
+        right_clean = right_label.strip("[]")
+        out_clean = out_label.strip("[]")
+        return (
+            f"[{left_clean}]settb={timebase},setpts=PTS-STARTPTS[v0];"
+            f"[{right_clean}]settb={timebase},setpts=PTS-STARTPTS[v1];"
+            f"[v0][v1]xfade=transition={transition}:duration={duration_sec:.3f}"
+            f":offset={offset_sec:.3f}[{out_clean}]"
+        )
+
     def build_xfade_filter(
         self,
         directive: TransitionDirective,
@@ -423,6 +445,17 @@ class TransitionsEngine:
                     f":offset={directive.offset_sec:.3f}:expr='{custom_expr}'[{out_label}]"
                 )
         xfade_name = self.get_preset(directive.preset).xfade_name
+        if xfade_name == "zoomin":
+            left_clean = left_label.strip("[]")
+            right_clean = right_label.strip("[]")
+            out_clean = out_label.strip("[]")
+            return (
+                f"[{left_clean}]settb=1/1000[{left_clean}_tb];"
+                f"[{right_clean}]settb=1/1000[{right_clean}_tb];"
+                f"[{left_clean}_tb][{right_clean}_tb]"
+                f"xfade=transition=zoomin:duration={directive.duration_sec:.3f}"
+                f":offset={directive.offset_sec:.3f}[{out_clean}]"
+            )
         return (
             f"[{left_label}][{right_label}]"
             f"xfade=transition={xfade_name}:duration={directive.duration_sec:.3f}"

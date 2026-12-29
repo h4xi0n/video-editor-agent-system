@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import hashlib
 from pathlib import Path
-from typing import Literal, Optional, Tuple
+from typing import List, Literal, Optional, Tuple
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from veas.creative.font_manager import detect_scripts, has_indic_script
 from veas.models.creative import ScriptCode, TextStyleProfile
@@ -322,3 +324,112 @@ class TextRenderer:
 
         canvas = Image.alpha_composite(canvas, fg_layer)
         canvas.save(out_path, format="PNG")
+
+
+class WordTimestamp(BaseModel):
+    """Single word with start/end timestamps in seconds."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    word: str = Field(min_length=1)
+    start_s: float = Field(ge=0.0)
+    end_s: float = Field(ge=0.0)
+
+    @model_validator(mode="after")
+    def _validate_range(self) -> "WordTimestamp":
+        if self.end_s < self.start_s:
+            raise ValueError(f"end_s ({self.end_s}) must be >= start_s ({self.start_s})")
+        return self
+
+
+class AssKaraokeStyle(BaseModel):
+    """ASS V4+ style configuration for word-level kinetic karaoke subtitles."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    font_name: str = "Montserrat"
+    font_size: int = Field(default=64, gt=0)
+    primary_color: str = "&H0000FFFF"
+    secondary_color: str = "&H00FFFFFF"
+    outline_color: str = "&H00000000"
+    back_color: str = "&H80000000"
+    bold: int = Field(default=-1)
+    outline: float = Field(default=3.0, ge=0.0)
+    shadow: float = Field(default=1.5, ge=0.0)
+    alignment: int = Field(default=2, ge=1, le=9)
+    margin_v: int = Field(default=120, ge=0)
+    max_words_per_line: int = Field(default=5, ge=1)
+    play_res_x: int = Field(default=1080, gt=0)
+    play_res_y: int = Field(default=1920, gt=0)
+
+
+def format_ass_timestamp(sec: float) -> str:
+    """Format seconds as an ASS timestamp ``H:MM:SS.cc`` (centiseconds)."""
+    clamped = max(0.0, float(sec))
+    total_cs = int(round(clamped * 100.0))
+    cs = total_cs % 100
+    total_s = total_cs // 100
+    s = total_s % 60
+    total_m = total_s // 60
+    m = total_m % 60
+    h = total_m // 60
+    return f"{h}:{m:02d}:{s:02d}.{cs:02d}"
+
+
+def generate_karaoke_ass(
+    words: List[WordTimestamp],
+    style: Optional[AssKaraokeStyle] = None,
+    output_path: Optional[Path] = None,
+) -> str:
+    """Generate a word-level ``\\kf`` karaoke ASS subtitle document."""
+    cfg = style or AssKaraokeStyle()
+    header = "\n".join(
+        [
+            "[Script Info]",
+            "ScriptType: v4.00+",
+            f"PlayResX: {cfg.play_res_x}",
+            f"PlayResY: {cfg.play_res_y}",
+            "ScaledBorderAndShadow: yes",
+            "",
+            "[V4+ Styles]",
+            (
+                "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, "
+                "OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, "
+                "ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
+                "Alignment, MarginL, MarginR, MarginV, Encoding"
+            ),
+            (
+                f"Style: Default,{cfg.font_name},{cfg.font_size},{cfg.primary_color},"
+                f"{cfg.secondary_color},{cfg.outline_color},{cfg.back_color},"
+                f"{cfg.bold},0,0,0,100,100,0,0,1,{cfg.outline},{cfg.shadow},"
+                f"{cfg.alignment},40,40,{cfg.margin_v},1"
+            ),
+            "",
+            "[Events]",
+            "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+        ]
+    )
+
+    events: List[str] = []
+    chunk_size = cfg.max_words_per_line
+    for idx in range(0, len(words), chunk_size):
+        chunk = words[idx : idx + chunk_size]
+        if not chunk:
+            continue
+        line_start = chunk[0].start_s
+        line_end = chunk[-1].end_s
+        parts: List[str] = []
+        for w in chunk:
+            dur_cs = max(1, int(round((w.end_s - w.start_s) * 100.0)))
+            parts.append(f"{{\\kf{dur_cs}}}{w.word}")
+        text = " ".join(parts)
+        events.append(
+            f"Dialogue: 0,{format_ass_timestamp(line_start)},{format_ass_timestamp(line_end)},"
+            f"Default,,0,0,0,,{text}"
+        )
+
+    ass_content = header + ("\n" + "\n".join(events) if events else "") + "\n"
+    if output_path is not None:
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_text(ass_content, encoding="utf-8")
+    return ass_content

@@ -641,3 +641,37 @@ class SlowMoMaster:
         pts_scale = 1.0 / candidate.recommended_speed
         parts.append(f"setpts={pts_scale:.4f}*(PTS-STARTPTS)")
         return ",".join(parts)
+
+
+def snap_timestamps_to_beats(
+    timestamps: List[float],
+    beat_times: List[float],
+    *,
+    max_snap_s: float = 0.25,
+) -> List[float]:
+    """Snap each timestamp to the nearest beat within *max_snap_s* seconds."""
+    if not beat_times or not timestamps:
+        return list(timestamps)
+    beats = sorted(beat_times)
+    snapped: List[float] = []
+    for t in timestamps:
+        nearest = min(beats, key=lambda b: abs(b - t))
+        if abs(nearest - t) <= max_snap_s:
+            snapped.append(float(nearest))
+        else:
+            snapped.append(float(t))
+    return snapped
+
+
+def snap_speed_ramp_to_beats(
+    start_s: float,
+    end_s: float,
+    beat_times: List[float],
+    *,
+    max_snap_s: float = 0.25,
+) -> Tuple[float, float]:
+    """Snap a speed-ramp ``(start_s, end_s)`` window to nearest beats, preserving order."""
+    snapped = snap_timestamps_to_beats([start_s, end_s], beat_times, max_snap_s=max_snap_s)
+    if len(snapped) == 2 and snapped[1] > snapped[0]:
+        return snapped[0], snapped[1]
+    return float(start_s), float(end_s)

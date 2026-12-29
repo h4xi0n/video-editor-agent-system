@@ -236,3 +236,37 @@ def test_veas06_strip_transition_and_wheel_portal_filters() -> None:
     assert "xfade=transition=custom" in portal_f
     assert "W*0.450" in portal_f
     assert "H*0.600" in portal_f
+
+
+def test_zoomin_settb_safeguard_and_pair_filter() -> None:
+    """VEAS-01 #1C: zoomin/cross_zoom emit settb=1/1000 while dissolve preserves legacy output."""
+    engine = TransitionsEngine()
+    d_zoom = TransitionDirective(
+        from_segment_id="s0",
+        to_segment_id="s1",
+        edit_type="transition",
+        backend="ffmpeg_xfade",
+        preset="cross_zoom",
+        duration_sec=0.40,
+        offset_sec=3.60,
+    )
+    zoom_f = engine.build_xfade_filter(d_zoom, "v0", "v1", "vx1")
+    assert "[v0]settb=1/1000[v0_tb];" in zoom_f
+    assert "[v1]settb=1/1000[v1_tb];" in zoom_f
+    assert "[v0_tb][v1_tb]xfade=transition=zoomin:duration=0.400:offset=3.600[vx1]" in zoom_f
+
+    d_dissolve = d_zoom.model_copy(update={"preset": "dissolve"})
+    assert (
+        engine.build_xfade_filter(d_dissolve, "v0", "v1", "vx1")
+        == "[v0][v1]xfade=transition=dissolve:duration=0.400:offset=3.600[vx1]"
+    )
+
+    pair_f = TransitionsEngine.build_xfade_pair_filter(
+        "0:v", "1:v", "v", transition="zoomin", duration_sec=0.20, offset_sec=1.80
+    )
+    assert (
+        pair_f
+        == "[0:v]settb=1/1000,setpts=PTS-STARTPTS[v0];"
+        "[1:v]settb=1/1000,setpts=PTS-STARTPTS[v1];"
+        "[v0][v1]xfade=transition=zoomin:duration=0.200:offset=1.800[v]"
+    )

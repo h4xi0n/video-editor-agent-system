@@ -286,3 +286,82 @@ def test_veas06_rembg_cutout_and_missing_dependency_fallback(monkeypatch) -> Non
         base_label="v_cut", out_label="v_bw", start_sec=11.25, end_sec=12.45
     )
     assert "hue=s=0" in bw_f and "between(t,11.250,12.450)" in bw_f
+
+
+def test_bw_mask_assets_filter_and_compile(tmp_path: Path) -> None:
+    """VEAS-01 #4C: bw_mask generates translucent mask + soft shadow and compiles maskedmerge."""
+    from PIL import Image
+
+    mask_p = tmp_path / "mask.png"
+    shad_p = tmp_path / "shadow.png"
+    OverlayEngine.generate_frosted_text_mask_assets(
+        "2026", mask_p, shad_p, width=320, height=240, font_size=80
+    )
+    assert mask_p.is_file() and shad_p.is_file()
+    with Image.open(mask_p) as m_img:
+        assert m_img.mode == "L"
+        assert m_img.size == (320, 240)
+        assert m_img.getextrema()[1] <= 180
+    with Image.open(shad_p) as s_img:
+        assert s_img.mode == "RGBA"
+        assert s_img.size == (320, 240)
+
+    engine = OverlayEngine()
+    d = OverlayDirective(
+        overlay_id="year_mask",
+        overlay_type="bw_mask",
+        source_path=str(mask_p),
+        shadow_path=str(shad_p),
+        start_sec=0.25,
+        end_sec=3.82,
+        fade_in_sec=0.35,
+        bw_contrast=1.05,
+        bw_brightness=0.28,
+    )
+    plan = engine.plan_overlays([d], enabled=True)
+    chains, extra_inputs, out_label = engine.compile_overlay_plan(
+        plan, base_label="[v0]", start_input_idx=1
+    )
+    assert out_label == "[vov]"
+    assert extra_inputs == [(mask_p, True), (shad_p, True)]
+    assert "format=gbrp" in chains[0]
+    assert "eq=contrast=1.05:brightness=0.28" in chains[0]
+    assert "overlay=0:0:enable='between(t,0.250,3.820)':format=rgb" in chains[0]
+    assert "maskedmerge=enable='between(t,0.250,3.820)'" in chains[0]
+
+
+def test_pillow_fallback_for_ascii_lower_third_and_subtitle_png(tmp_path: Path) -> None:
+    """VEAS-01 #4C: has_drawtext=False / auto_pillow_fallback converts ASCII lower_third to PNG overlay."""
+    from PIL import Image
+
+    from veas.creative.text_renderer import TextRenderer
+
+    tr = TextRenderer(cache_dir=tmp_path / "cache")
+    engine = OverlayEngine(text_renderer=tr, has_drawtext=False)
+    d = OverlayDirective(
+        overlay_id="l3_ascii",
+        overlay_type="lower_third",
+        text="Memories I Didn't Want To End",
+        start_sec=0.75,
+        end_sec=3.82,
+    )
+    plan = engine.plan_overlays([d], enabled=True)
+    assert plan.directives[0].render_as_png is True
+    assert plan.directives[0].source_path is not None
+    assert Path(plan.directives[0].source_path).is_file()
+
+    chains, extra_inputs, _ = engine.compile_overlay_plan(
+        plan, base_label="[v0]", start_input_idx=1
+    )
+    assert len(extra_inputs) == 1
+    assert "overlay=" in chains[0]
+    assert "drawtext=" not in chains[0]
+
+    sub_png = tmp_path / "sub_overlay.png"
+    OverlayEngine.render_subtitle_overlay_png(
+        "M E M O R I E S", sub_png, width=400, height=300, font_size=24
+    )
+    assert sub_png.is_file()
+    with Image.open(sub_png) as img:
+        assert img.mode == "RGBA"
+        assert img.size == (400, 300)

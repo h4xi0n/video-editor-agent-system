@@ -131,3 +131,53 @@ class TestEmotionalArc:
         energy_levels = [seg.energy_level for seg in pacing_map.segments]
         peak_idx = energy_levels.index(max(energy_levels))
         assert 0 < peak_idx < len(energy_levels) - 1
+
+
+def test_compute_cumulative_beat_grid_frame_conservation():
+    """VEAS-01 #5A: 42-cut cumulative beat-grid guarantees zero cumulative drift and alternating zoom."""
+    engine = PacingEngine()
+    total_dur = 25.740
+    fps = 50
+    # 41 internal cuts -> 42 shots
+    cuts = [round(3.82 + i * 0.534, 3) for i in range(41)]
+    cuts[0] = 3.82
+    transition_d_frames = {
+        1: 20,
+        5: 14,
+        9: 14,
+        13: 14,
+        17: 14,
+        19: 20,
+        23: 14,
+        27: 14,
+        31: 14,
+        35: 14,
+        39: 14,
+    }
+    segs, trans, total_frames = engine.compute_cumulative_beat_grid(
+        cuts, total_dur, fps=fps, transition_d_frames=transition_d_frames
+    )
+    assert total_frames == 1287
+    assert len(segs) == 42
+    assert len(trans) == 11
+
+    assert segs[0].kinetic_zoom == "opener_pull_out"
+    assert segs[1].kinetic_zoom == "ease_out_out"
+    assert segs[2].kinetic_zoom == "ease_out_in"
+    assert segs[3].kinetic_zoom == "ease_out_out"
+
+    for b_idx, t_spec in trans.items():
+        assert segs[b_idx - 1].tail_ext_frames + segs[b_idx].head_ext_frames == t_spec.d_frames
+        assert t_spec.pair_offset_frames == segs[b_idx - 1].actual_frames - t_spec.d_frames
+
+    # Verify exact sum of non-transition standalone segments + pair totals == total_frames
+    accounted_frames = 0
+    idx = 0
+    while idx < len(segs):
+        if (idx + 1) in trans:
+            accounted_frames += trans[idx + 1].pair_total_frames
+            idx += 2
+        else:
+            accounted_frames += segs[idx].actual_frames
+            idx += 1
+    assert accounted_frames == round(total_dur * fps)

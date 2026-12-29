@@ -919,3 +919,139 @@ def test_veas06_slog3_warning_and_contact_sheet_commands(caplog) -> None:
         Path("raw.mp4"), Path("graded.mp4"), Path("cmp.png"), timestamp_sec=2.5
     )
     assert "hstack=inputs=2" in " ".join(cmp_cmd)
+
+
+def test_build_segment_render_command_and_cubic_kinetic_zoom(tmp_path) -> None:
+    """VEAS-01 #5B: Standalone segment command handles autorotate, transpose, HDR fallback, cubic zoom, CFR."""
+    from veas.engine.filtergraph import (
+        build_cubic_kinetic_zoom_filter,
+        build_segment_render_command,
+    )
+
+    z_open = build_cubic_kinetic_zoom_filter(1080, 1920, 191, "opener_pull_out")
+    assert "1.14-0.12*(1-pow(1-n/191,3))" in z_open
+    assert ":eval=frame,crop=1080:1920" in z_open
+
+    z_in = build_cubic_kinetic_zoom_filter(1080, 1920, 30, "ease_out_in")
+    assert "1.00+0.12*(1-pow(1-n/30,3))" in z_in
+
+    z_out = build_cubic_kinetic_zoom_filter(1080, 1920, 30, "ease_out_out")
+    assert "1.12-0.10*(1-pow(1-n/30,3))" in z_out
+
+    seg = VideoSegment(
+        segment_id="shot_000",
+        source_path=Path("raw.mov"),
+        in_point_sec=1.5,
+        out_point_sec=5.32,
+        is_hdr=True,
+        disable_autorotate=True,
+        transpose=1,
+        color_filter="eq=contrast=0.92:saturation=0.80:brightness=-0.05",
+        kinetic_zoom="opener_pull_out",
+        target_frames=191,
+    )
+    cmd = build_segment_render_command(
+        seg, tmp_path / "seg_000.mp4", width=1080, height=1920, fps=50.0, has_zscale=False
+    )
+    cmd_str = " ".join(cmd)
+    assert cmd.index("-display_rotation:v:0") < cmd.index("-i")
+    assert "transpose=1,colorspace=all=bt709:iall=bt2020:fast=0,fps=50" in cmd_str
+    assert "1.14-0.12*(1-pow(1-n/191,3))" in cmd_str
+    assert "eq=contrast=0.92:saturation=0.80:brightness=-0.05" in cmd_str
+    assert "-fps_mode cfr -frames:v 191" in cmd_str
+
+
+def test_edl_stream_copy_guards_for_new_segment_fields_and_premixed_audio(tmp_path) -> None:
+    """VEAS-01 #2/#3/#5: New segment fields reject STREAM_COPY; premixed_audio_path bypasses amix/loudnorm."""
+    import pytest
+
+    from veas.creative.overlay_engine import OverlayEngine
+    from veas.models.creative import OverlayDirective
+
+    for extra_kw in (
+        {"is_hdr": True},
+        {"color_filter": "eq=contrast=0.95"},
+        {"transpose": 1},
+        {"kinetic_zoom": "ease_out_in"},
+    ):
+        with pytest.raises(ValueError, match="STREAM_COPY"):
+            TimelineEDL(
+                task_id="SC-ERR",
+                segments=[
+                    VideoSegment(
+                        segment_id="s1",
+                        source_path=Path("a.mp4"),
+                        in_point_sec=0.0,
+                        out_point_sec=2.0,
+                        execution_mode=ExecutionMode.STREAM_COPY,
+                        **extra_kw,
+                    )
+                ],
+            )
+
+    premixed_edl = TimelineEDL(
+        task_id="PREMIX-01",
+        target_width=1080,
+        target_height=1920,
+        target_fps=50.0,
+        segments=[
+            VideoSegment(
+                segment_id="s1",
+                source_path=Path("clip.mov"),
+                in_point_sec=0.0,
+                out_point_sec=2.0,
+                execution_mode=ExecutionMode.FRAME_ACCURATE,
+                disable_autorotate=True,
+                kinetic_zoom="opener_pull_out",
+                color_filter="eq=contrast=0.94",
+            )
+        ],
+        audio_bed=AudioBed(source_path=Path("ignored_bed.m4a"), ducking_enabled=True),
+        premixed_audio_path=tmp_path / "v5_mixed_audio.wav",
+        overlay_plan=OverlayEngine(has_drawtext=False).plan_overlays(
+            [
+                OverlayDirective(
+                    overlay_id="title",
+                    overlay_type="lower_third",
+                    text="Test",
+                    start_sec=0.2,
+                    end_sec=1.5,
+                )
+            ],
+            enabled=True,
+        ),
+    )
+    cmd, _ = compile_timeline_filtergraph(premixed_edl, tmp_path)
+    cmd_str = " ".join(cmd)
+    assert "-display_rotation:v:0 0 -i clip.mov" in cmd_str
+    assert "amix=" not in cmd_str
+    assert "loudnorm=" not in cmd_str
+    assert "-map 1:a:0" in cmd_str
+    assert "-c:a aac -b:a 192k -ar 48000" in cmd_str
+
+    # Verify auto_fallback_missing_filters=True triggers Pillow fallback when drawtext is absent
+    from unittest.mock import patch
+
+    edl_auto_fb = premixed_edl.model_copy(
+        update={
+            "overlay_plan": OverlayEngine().plan_overlays(
+                [
+                    OverlayDirective(
+                        overlay_id="title_ascii",
+                        overlay_type="lower_third",
+                        text="Auto Fallback Title",
+                        start_sec=0.2,
+                        end_sec=1.5,
+                    )
+                ],
+                enabled=True,
+            )
+        }
+    )
+    with patch("veas.creative.overlay_engine.ffmpeg_has_filter", return_value=False):
+        cmd_fb, _ = compile_timeline_filtergraph(
+            edl_auto_fb, tmp_path, auto_fallback_missing_filters=True
+        )
+    fb_str = " ".join(cmd_fb)
+    assert "drawtext=" not in fb_str
+    assert "overlay=" in fb_str

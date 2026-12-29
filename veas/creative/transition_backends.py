@@ -6,7 +6,7 @@ import logging
 import warnings
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, List, Optional, Sequence
+from typing import Any, List, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -15,6 +15,13 @@ from veas.models.creative import TransitionBackend, TransitionPresetName
 logger = logging.getLogger(__name__)
 
 SHADERS_DIR = Path(__file__).resolve().parent / "shaders"
+
+DIRECTIONAL_WARP_CYCLE: Tuple[Tuple[float, float], ...] = (
+    (-1.0, 0.0),
+    (1.0, 0.0),
+    (0.0, -1.0),
+    (0.0, 1.0),
+)
 
 _VERTEX_SHADER = """
 #version 330
@@ -91,9 +98,18 @@ class ModernGLTransitionRenderer:
         height: int,
         *,
         out_path: Optional[Path] = None,
+        strength: float = 0.35,
+        direction: Tuple[float, float] = (-1.0, 0.0),
+        intensity: float = 0.1,
+        squares_min: Tuple[int, int] = (20, 20),
+        steps: int = 50,
     ) -> BackendResult:
         """Render a transition window via ModernGL, falling back to Tier A on error."""
         fallback_backend = _tier_a_fallback_for(preset)
+        resolved_direction = (float(direction[0]), float(direction[1]))
+        if preset == "directional_warp" and resolved_direction == (0.0, 0.0):
+            resolved_direction = (-1.0, 0.0)
+        resolved_squares = (max(1, int(squares_min[0])), max(1, int(squares_min[1])))
         try:
             import moderngl  # type: ignore[import-not-found]
 
@@ -114,13 +130,18 @@ class ModernGLTransitionRenderer:
                 n_frames = max(1, min(len(frames_a), len(frames_b)))
                 out_frames: List[np.ndarray] = []
                 for idx in range(n_frames):
-                    progress = idx / max(1, n_frames - 1) if n_frames > 1 else 0.5
-                    tex_a = ctx.texture(
-                        (width, height), 3, np.asarray(frames_a[idx], dtype=np.uint8).tobytes()
-                    )
-                    tex_b = ctx.texture(
-                        (width, height), 3, np.asarray(frames_b[idx], dtype=np.uint8).tobytes()
-                    )
+                    progress = (idx + 1.0) / (n_frames + 1.0)
+                    fa_gl = np.ascontiguousarray(np.flipud(np.asarray(frames_a[idx], dtype=np.uint8)))
+                    fb_gl = np.ascontiguousarray(np.flipud(np.asarray(frames_b[idx], dtype=np.uint8)))
+                    tex_a = ctx.texture((width, height), 3, fa_gl.tobytes())
+                    tex_b = ctx.texture((width, height), 3, fb_gl.tobytes())
+                    for tex in (tex_a, tex_b):
+                        if hasattr(moderngl, "LINEAR") and hasattr(tex, "filter"):
+                            tex.filter = (moderngl.LINEAR, moderngl.LINEAR)
+                        if hasattr(tex, "repeat_x"):
+                            tex.repeat_x = False
+                        if hasattr(tex, "repeat_y"):
+                            tex.repeat_y = False
                     tex_a.use(0)
                     tex_b.use(1)
                     if "from_tex" in prog:
@@ -129,11 +150,20 @@ class ModernGLTransitionRenderer:
                         prog["to_tex"].value = 1
                     if "progress" in prog:
                         prog["progress"].value = float(progress)
+                    if "strength" in prog:
+                        prog["strength"].value = float(strength)
+                    if "direction" in prog:
+                        prog["direction"].value = resolved_direction
+                    if "intensity" in prog:
+                        prog["intensity"].value = float(intensity)
+                    if "squaresMin" in prog:
+                        prog["squaresMin"].value = resolved_squares
+                    if "steps" in prog:
+                        prog["steps"].value = int(steps)
                     vao.render(moderngl.TRIANGLE_STRIP)
                     raw = fbo.read(components=3)
-                    out_frames.append(
-                        np.frombuffer(raw, dtype=np.uint8).reshape((height, width, 3))
-                    )
+                    arr = np.frombuffer(raw, dtype=np.uint8).reshape((height, width, 3))
+                    out_frames.append(np.ascontiguousarray(np.flipud(arr)))
                     tex_a.release()
                     tex_b.release()
 
@@ -234,6 +264,11 @@ def synthesize_transition_window(
     height: int,
     *,
     out_path: Optional[Path] = None,
+    strength: float = 0.35,
+    direction: Tuple[float, float] = (-1.0, 0.0),
+    intensity: float = 0.1,
+    squares_min: Tuple[int, int] = (20, 20),
+    steps: int = 50,
 ) -> BackendResult:
     """Dispatch a transition window to Tier B if requested, falling back cleanly to Tier A."""
     if backend == "moderngl_glsl":
@@ -244,6 +279,11 @@ def synthesize_transition_window(
             width,
             height,
             out_path=out_path,
+            strength=strength,
+            direction=direction,
+            intensity=intensity,
+            squares_min=squares_min,
+            steps=steps,
         )
     if backend == "opencv_flow":
         return OpenCVFlowTransitionRenderer().render_whip_pan_window(
