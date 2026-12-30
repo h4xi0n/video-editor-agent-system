@@ -1031,6 +1031,13 @@ def plan_effects(
     "--sample-fps", type=float, default=2.0, show_default=True, help="Frame sampling rate in FPS."
 )
 @click.option(
+    "--backend",
+    type=click.Choice(["auto", "yolo", "saliency"], case_sensitive=False),
+    default="auto",
+    show_default=True,
+    help="Focus detection backend (auto, yolo, or saliency).",
+)
+@click.option(
     "--json",
     "as_json",
     is_flag=True,
@@ -1049,11 +1056,14 @@ def analyze_crop(
     target_ar: str,
     tolerance: float,
     sample_fps: float,
+    backend: str,
     as_json: bool,
     output: str | None,
 ) -> None:
     """Conditionally analyze aspect ratio and subject focus for smart reframing."""
-    from veas.creative.crop_analyzer import CropAnalyzer
+    from typing import cast
+
+    from veas.creative.crop_analyzer import CropAnalyzer, CropBackend
 
     analyzer = CropAnalyzer()
     result = analyzer.analyze_crop(
@@ -1061,6 +1071,7 @@ def analyze_crop(
         target_aspect_ratio=target_ar,
         tolerance=tolerance,
         sample_fps=sample_fps,
+        backend=cast(CropBackend, backend.lower()),
     )
 
     if output:

@@ -12,6 +12,9 @@ import numpy as np
 
 from veas.models.creative import CropAnalysisResult, CropKeyframe, CropWindow
 
+CropBackend = Literal["auto", "yolo", "saliency"]
+CropSource = Literal["yolo", "face", "saliency", "center", "cropdetect"]
+
 try:
     from scipy.ndimage import sobel as _scipy_sobel
 except ImportError:  # pragma: no cover
@@ -93,6 +96,41 @@ class CropAnalyzer:
             return w, h, max(0.1, dur)
         except Exception:
             return 1920, 1080, 5.0
+
+    def _extract_frames_pyav(
+        self,
+        video_path: Path,
+        sample_fps: float,
+        src_w: int,
+        src_h: int,
+        target_w: int = 320,
+    ) -> List[Tuple[float, np.ndarray]]:
+        """Decode downscaled grayscale frames via PyAV fast-path."""
+        try:
+            import av  # type: ignore[import-not-found]
+        except ImportError:
+            return []
+
+        scaled_h = max(2, int(round(target_w * src_h / src_w)))
+        scaled_h -= scaled_h % 2
+        step_sec = 1.0 / max(0.1, sample_fps)
+        frames: List[Tuple[float, np.ndarray]] = []
+        next_ts = 0.0
+        try:
+            with av.open(str(video_path)) as container:
+                stream = container.streams.video[0]
+                time_base = float(stream.time_base) if stream.time_base else 1.0
+                for frame in container.decode(stream):
+                    ts = float(frame.pts * time_base) if frame.pts is not None else next_ts
+                    if ts + 1e-6 < next_ts:
+                        continue
+                    reformatted = frame.reformat(width=target_w, height=scaled_h, format="gray")
+                    arr = reformatted.to_ndarray()
+                    frames.append((round(ts, 3), arr))
+                    next_ts = ts + step_sec
+        except Exception:
+            return []
+        return frames
 
     def _extract_gray_frames(
         self,
@@ -203,9 +241,95 @@ class CropAnalyzer:
             "saliency",
         )
 
+    def _detect_focus_yolo(
+        self,
+        frames: List[Tuple[float, np.ndarray]],
+        yolo_model: str = "yolo11n.pt",
+        yolo_conf: float = 0.25,
+    ) -> List[Tuple[float, float, float, float, CropSource]]:
+        """Detect focus using ultralytics YOLO + ByteTrack with primary-track selection."""
+        from ultralytics import YOLO  # type: ignore[import-not-found]
+
+        model = YOLO(yolo_model)
+        per_frame_dets: List[List[Tuple[Optional[int], float, float, float, float]]] = []
+        track_stats: dict[int, List[Tuple[int, float, float, float]]] = {}
+
+        for frame_idx, (_ts, gray) in enumerate(frames):
+            img = np.stack([gray, gray, gray], axis=-1) if gray.ndim == 2 else gray
+            results = model.track(
+                img,
+                persist=True,
+                tracker="bytetrack.yaml",
+                conf=yolo_conf,
+                verbose=False,
+            )
+            dets: List[Tuple[Optional[int], float, float, float, float]] = []
+            if results and getattr(results[0], "boxes", None) is not None:
+                boxes = results[0].boxes
+                xywhn_raw = getattr(boxes, "xywhn", None)
+                conf_raw = getattr(boxes, "conf", None)
+                id_raw = getattr(boxes, "id", None)
+                if xywhn_raw is not None and len(xywhn_raw) > 0:
+                    xywhn = np.asarray(xywhn_raw.cpu() if hasattr(xywhn_raw, "cpu") else xywhn_raw)
+                    confs = (
+                        np.asarray(conf_raw.cpu() if hasattr(conf_raw, "cpu") else conf_raw)
+                        if conf_raw is not None
+                        else np.ones(len(xywhn), dtype=float)
+                    )
+                    ids = (
+                        np.asarray(id_raw.cpu() if hasattr(id_raw, "cpu") else id_raw)
+                        if id_raw is not None
+                        else None
+                    )
+                    for i, box in enumerate(xywhn):
+                        cx_n = float(np.clip(box[0], 0.0, 1.0))
+                        cy_n = float(np.clip(box[1], 0.0, 1.0))
+                        area_n = float(max(0.0, box[2] * box[3]))
+                        conf_v = float(np.clip(confs[i], 0.0, 1.0))
+                        tid = int(ids[i]) if ids is not None else None
+                        dets.append((tid, cx_n, cy_n, area_n, conf_v))
+                        if tid is not None:
+                            track_stats.setdefault(tid, []).append((frame_idx, cx_n, cy_n, area_n))
+            per_frame_dets.append(dets)
+
+        n_frames = max(1, len(frames))
+        track_scores: dict[int, float] = {}
+        for tid, obs in track_stats.items():
+            mean_area = sum(o[3] for o in obs) / len(obs)
+            persistence = len({o[0] for o in obs}) / n_frames
+            mean_cx = sum(o[1] for o in obs) / len(obs)
+            mean_cy = sum(o[2] for o in obs) / len(obs)
+            dist = float(np.hypot(mean_cx - 0.5, mean_cy - 0.5))
+            center_proximity = max(0.0, 1.0 - min(1.0, dist / 0.70710678))
+            track_scores[tid] = mean_area * persistence * (0.5 + 0.5 * center_proximity)
+
+        primary_id = max(track_scores, key=lambda k: track_scores[k]) if track_scores else None
+
+        raw_points: List[Tuple[float, float, float, float, CropSource]] = []
+        prev_gray: Optional[np.ndarray] = None
+        for (ts, gray), dets in zip(frames, per_frame_dets):
+            chosen: Optional[Tuple[Optional[int], float, float, float, float]] = None
+            if primary_id is not None:
+                for d in dets:
+                    if d[0] == primary_id:
+                        chosen = d
+                        break
+            if chosen is None and dets:
+                chosen = max(
+                    dets,
+                    key=lambda d: track_scores.get(d[0], d[3] * d[4]) if d[0] is not None else d[3] * d[4],
+                )
+            if chosen is not None:
+                raw_points.append((ts, chosen[1], chosen[2], chosen[4], "yolo"))
+            else:
+                cx_norm, cy_norm, conf, src_kind = self._detect_focus_in_frame(gray, prev_gray)
+                raw_points.append((ts, cx_norm, cy_norm, conf, src_kind))
+            prev_gray = gray
+        return raw_points
+
     def _smooth_and_clamp(
         self,
-        raw_points: List[Tuple[float, float, float, float, Literal["face", "saliency", "center", "cropdetect"]]],
+        raw_points: List[Tuple[float, float, float, float, CropSource]],
         src_w: int,
         src_h: int,
         crop_w: int,
@@ -267,6 +391,9 @@ class CropAnalyzer:
         ema_alpha: float = 0.2,
         deadband_ratio: float = 0.02,
         static_variance_threshold_px: int = 24,
+        backend: CropBackend = "auto",
+        yolo_model: str = "yolo11n.pt",
+        yolo_conf: float = 0.25,
     ) -> CropAnalysisResult:
         """Analyze video aspect ratio and subject focus to produce a CropAnalysisResult."""
         src_w, src_h, _dur = self._probe_dimensions(video_path)
@@ -294,9 +421,13 @@ class CropAnalyzer:
             crop_w = _even_floor(src_w, src_w)
             crop_h = _even_round(crop_w / dst_ar, src_h)
 
-        frames = self._extract_gray_frames(
+        frames = self._extract_frames_pyav(
             video_path, sample_fps=sample_fps, src_w=src_w, src_h=src_h
         )
+        if not frames:
+            frames = self._extract_gray_frames(
+                video_path, sample_fps=sample_fps, src_w=src_w, src_h=src_h
+            )
         if not frames:
             center_x = max(0, (src_w - crop_w) // 2)
             center_y = max(0, (src_h - crop_h) // 2)
@@ -320,14 +451,28 @@ class CropAnalyzer:
             )
             return res.model_copy(update={"ffmpeg_filter": self.build_crop_filter(res)})
 
-        raw_points: List[
-            Tuple[float, float, float, float, Literal["face", "saliency", "center", "cropdetect"]]
-        ] = []
-        prev_gray: Optional[np.ndarray] = None
-        for ts, gray in frames:
-            cx_norm, cy_norm, conf, src_kind = self._detect_focus_in_frame(gray, prev_gray)
-            raw_points.append((ts, cx_norm, cy_norm, conf, src_kind))
-            prev_gray = gray
+        raw_points: List[Tuple[float, float, float, float, CropSource]] = []
+        if backend == "yolo":
+            try:
+                raw_points = self._detect_focus_yolo(
+                    frames, yolo_model=yolo_model, yolo_conf=yolo_conf
+                )
+            except ImportError as exc:
+                raise ImportError("ultralytics is required when backend='yolo'") from exc
+        elif backend == "auto":
+            try:
+                raw_points = self._detect_focus_yolo(
+                    frames, yolo_model=yolo_model, yolo_conf=yolo_conf
+                )
+            except ImportError:
+                raw_points = []
+
+        if not raw_points:
+            prev_gray: Optional[np.ndarray] = None
+            for ts, gray in frames:
+                cx_norm, cy_norm, conf, src_kind = self._detect_focus_in_frame(gray, prev_gray)
+                raw_points.append((ts, cx_norm, cy_norm, conf, src_kind))
+                prev_gray = gray
 
         keyframes = self._smooth_and_clamp(
             raw_points,

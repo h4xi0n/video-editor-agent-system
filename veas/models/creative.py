@@ -756,7 +756,7 @@ class CropKeyframe(BaseModel):
     x: int = Field(..., ge=0)
     y: int = Field(..., ge=0)
     confidence: float = Field(default=1.0, ge=0.0, le=1.0)
-    source: Literal["face", "saliency", "center", "cropdetect"] = "saliency"
+    source: Literal["yolo", "face", "saliency", "center", "cropdetect"] = "saliency"
 
 
 class CropAnalysisResult(BaseModel):

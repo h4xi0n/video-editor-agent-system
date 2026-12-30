@@ -163,3 +163,148 @@ def test_build_crop_filter_static_vs_keyframed():
     flt = analyzer.build_crop_filter(kf_res)
     assert flt is not None
     assert flt.startswith("crop=608:1080:'if(between(t,0.000,2.000),")
+
+
+def test_extract_frames_pyav_mocked_and_fallback(monkeypatch, tmp_path):
+    """PyAV fast-path decodes frames when available and falls back to FFmpeg when missing."""
+    import builtins
+    import sys
+    from types import ModuleType, SimpleNamespace
+
+    analyzer = CropAnalyzer()
+    video = tmp_path / "sample.mp4"
+    video.write_bytes(b"")
+
+    fake_arr = np.zeros((180, 320), dtype=np.uint8)
+
+    class _FakeFrame:
+        def __init__(self, pts):
+            self.pts = pts
+
+        def reformat(self, width, height, format):
+            return SimpleNamespace(to_ndarray=lambda: fake_arr)
+
+    class _FakeContainer:
+        def __init__(self):
+            self.streams = SimpleNamespace(video=[SimpleNamespace(time_base=0.5)])
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def decode(self, stream):
+            return [_FakeFrame(0), _FakeFrame(1), _FakeFrame(2)]
+
+    fake_av = ModuleType("av")
+    fake_av.open = lambda path: _FakeContainer()
+    monkeypatch.setitem(sys.modules, "av", fake_av)
+
+    frames = analyzer._extract_frames_pyav(video, sample_fps=2.0, src_w=1920, src_h=1080)
+    assert len(frames) == 3
+    assert frames[0][0] == 0.0
+    assert frames[1][0] == 0.5
+    assert frames[0][1].shape == (180, 320)
+
+    # Simulate missing av -> returns []
+    monkeypatch.delitem(sys.modules, "av", raising=False)
+    real_import = builtins.__import__
+
+    def _no_av(name, *args, **kwargs):
+        if name == "av":
+            raise ImportError("No module named 'av'")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", _no_av)
+    assert analyzer._extract_frames_pyav(video, sample_fps=2.0, src_w=1920, src_h=1080) == []
+
+
+def test_detect_focus_yolo_primary_track_and_fallbacks(monkeypatch):
+    """YOLO + ByteTrack selects primary track, falls back to secondary track, then saliency."""
+    import sys
+    from types import ModuleType, SimpleNamespace
+
+    # Frame 0: track 1 (center, large) + track 2 (corner, small)
+    # Frame 1: track 2 only (primary track 1 absent -> fallback to track 2)
+    # Frame 2: no detections -> fallback to _detect_focus_in_frame
+    frame_results = [
+        SimpleNamespace(
+            boxes=SimpleNamespace(
+                xywhn=np.array([[0.5, 0.5, 0.4, 0.6], [0.1, 0.1, 0.1, 0.1]], dtype=np.float32),
+                conf=np.array([0.92, 0.80], dtype=np.float32),
+                id=np.array([1, 2], dtype=np.float32),
+            )
+        ),
+        SimpleNamespace(
+            boxes=SimpleNamespace(
+                xywhn=np.array([[0.2, 0.2, 0.15, 0.15]], dtype=np.float32),
+                conf=np.array([0.85], dtype=np.float32),
+                id=np.array([2], dtype=np.float32),
+            )
+        ),
+        SimpleNamespace(boxes=None),
+    ]
+    call_idx = {"i": 0}
+
+    class _FakeYOLO:
+        def __init__(self, model_name):
+            self.model_name = model_name
+
+        def track(self, img, persist=True, tracker="bytetrack.yaml", conf=0.25, verbose=False):
+            idx = call_idx["i"]
+            call_idx["i"] += 1
+            return [frame_results[idx]]
+
+    fake_ultralytics = ModuleType("ultralytics")
+    fake_ultralytics.YOLO = _FakeYOLO
+    monkeypatch.setitem(sys.modules, "ultralytics", fake_ultralytics)
+
+    analyzer = CropAnalyzer()
+    frames = [
+        (0.0, np.zeros((180, 320), dtype=np.uint8)),
+        (0.5, np.zeros((180, 320), dtype=np.uint8)),
+        (1.0, np.zeros((180, 320), dtype=np.uint8)),
+    ]
+    raw = analyzer._detect_focus_yolo(frames, yolo_model="yolo11n.pt", yolo_conf=0.25)
+    assert len(raw) == 3
+    assert raw[0][4] == "yolo" and abs(raw[0][1] - 0.5) < 1e-5
+    assert raw[1][4] == "yolo" and abs(raw[1][1] - 0.2) < 1e-5
+    assert raw[2][4] == "center"
+
+
+def test_analyze_crop_backend_yolo_missing_raises_and_auto_falls_back(monkeypatch, tmp_path):
+    """backend='yolo' raises ImportError when ultralytics is missing; backend='auto' falls back."""
+    import builtins
+    import sys
+
+    import pytest
+
+    monkeypatch.delitem(sys.modules, "ultralytics", raising=False)
+    real_import = builtins.__import__
+
+    def _no_ultra(name, *args, **kwargs):
+        if name == "ultralytics":
+            raise ImportError("No module named 'ultralytics'")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", _no_ultra)
+
+    analyzer = CropAnalyzer()
+    video = tmp_path / "sample.mp4"
+    video.write_bytes(b"")
+
+    monkeypatch.setattr(analyzer, "_probe_dimensions", lambda p: (1920, 1080, 2.0))
+    monkeypatch.setattr(
+        analyzer,
+        "_extract_frames_pyav",
+        lambda p, sample_fps, src_w, src_h: [(0.0, np.zeros((180, 320), dtype=np.uint8))],
+    )
+
+    with pytest.raises(ImportError, match="ultralytics is required when backend='yolo'"):
+        analyzer.analyze_crop(video, "9:16", backend="yolo")
+
+    res = analyzer.analyze_crop(video, "9:16", backend="auto")
+    assert res.crop_required is True
+    assert len(res.keyframes) == 1
+    assert res.keyframes[0].source == "center"
